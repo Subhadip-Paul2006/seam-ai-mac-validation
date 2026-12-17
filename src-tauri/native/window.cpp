@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <d3d11.h>
 #include <dxgi.h>
+#include <cwchar>
 #include <windows.graphics.capture.interop.h>
 #include <windows.graphics.directx.direct3d11.interop.h>
 #include <winrt/Windows.Foundation.h>
@@ -28,6 +29,24 @@ SeamWindow seam_selected_window() {
         return {0, 0, SEAM_DENIED};
     }
     return {reinterpret_cast<uintptr_t>(window), pid, SEAM_OK};
+}
+
+// Return only a category bit for the already-selected owner. No process
+// enumeration, recording, UI data, or executable path crosses this boundary.
+extern "C" int32_t seam_source_is_vscode(const SeamWindow *target) {
+    if (!target || target->status != SEAM_OK || !target->owner || !target->window) return 0;
+    DWORD owner = 0;
+    HWND window = reinterpret_cast<HWND>(static_cast<uintptr_t>(target->window));
+    if (!GetWindowThreadProcessId(window, &owner) || owner != target->owner) return 0;
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, owner);
+    if (!process) return 0;
+    wchar_t path[1024] = {};
+    DWORD count = static_cast<DWORD>(sizeof(path) / sizeof(path[0]));
+    const BOOL ok = QueryFullProcessImageNameW(process, 0, path, &count);
+    CloseHandle(process);
+    if (!ok) return 0;
+    const wchar_t *name = std::wcsrchr(path, L'\\');
+    return name && (!_wcsicmp(name + 1, L"Code.exe") || !_wcsicmp(name + 1, L"Code - Insiders.exe"));
 }
 
 namespace {

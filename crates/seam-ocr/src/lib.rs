@@ -368,6 +368,163 @@ impl Pixels {
     }
 }
 
+/// Reread one bounded PowerShell command from a known editor gutter case.
+/// The crop is local and temporary; only matching words may gain confidence.
+pub fn reread_windows_vscode_git(
+    engine: &mut Ocr,
+    frame: &Frame,
+    words: &[Word],
+    cancel: &Cancel,
+    vscode_owner: bool,
+) -> Result<Option<Vec<Word>>, Error> {
+    let Some(plan) =
+        seam_core::tasks::vscode_git_reread(words, frame.width, frame.height, vscode_owner)
+    else {
+        return Ok(None);
+    };
+    let reread = recognize_terminal_row(engine, frame, plan.bounds, cancel, true)?;
+    let fresh = recognize_terminal_row(engine, frame, plan.fresh_bounds, cancel, false)?;
+    if let Some(reconciled) = plan.reconcile(words, &reread, &fresh) {
+        return Ok(Some(reconciled));
+    }
+    let fresh = recognize_terminal_row(engine, frame, plan.fresh_bounds, cancel, true)?;
+    if let Some(reconciled) = plan.reconcile(words, &reread, &fresh) {
+        return Ok(Some(reconciled));
+    }
+    // A solid graphics cursor is sometimes OCR'd as a tall letter pair.
+    // Prove a uniform high-contrast filled rectangle in the bounded trailing
+    // area before cutting it out; then re-read the remaining prompt unchanged.
+    let Some((search, prompt_height)) = plan.ambiguous_cursor_search(words) else {
+        return Ok(None);
+    };
+    if solid_cursor_left(frame, search, prompt_height).is_none() {
+        return Ok(None);
+    }
+    Ok(plan.reconcile_with_verified_cursor(words, &reread, &fresh, true))
+}
+
+fn solid_cursor_left(
+    frame: &Frame,
+    [left, top, width, height]: [u32; 4],
+    prompt_height: u32,
+) -> Option<u32> {
+    if !(5..=42).contains(&width)
+        || height > 51
+        || left.checked_add(width)? > frame.width
+        || top.checked_add(height)? > frame.height
+    {
+        return None;
+    }
+    let pixel = |x: u32, y: u32| {
+        let i = ((y * frame.width + x) * 4) as usize;
+        [frame.rgba[i], frame.rgba[i + 1], frame.rgba[i + 2]]
+    };
+    let bright = |[r, g, b]: [u8; 3]| {
+        let min = r.min(g).min(b);
+        min >= 130 && r.max(g).max(b) - min <= 28
+    };
+    let (mut x0, mut y0, mut x1, mut y1, mut count) = (u32::MAX, u32::MAX, 0, 0, 0);
+    for y in top..top + height {
+        for x in left..left + width {
+            if bright(pixel(x, y)) {
+                x0 = x0.min(x);
+                y0 = y0.min(y);
+                x1 = x1.max(x);
+                y1 = y1.max(y);
+                count += 1;
+            }
+        }
+    }
+    let w = x1.checked_sub(x0)? + 1;
+    let h = y1.checked_sub(y0)? + 1;
+    if !(5..=prompt_height + 3).contains(&w)
+        || !(prompt_height + 4..=prompt_height * 2 + 3).contains(&h)
+        || count != w * h
+        || x0 <= left
+        || x1 + 1 >= left + width
+        || y0 <= top
+        || y1 + 1 >= top + height
+    {
+        return None;
+    }
+    let fill = pixel(x0, y0);
+    for y in y0 - 1..=y1 + 1 {
+        for x in x0 - 1..=x1 + 1 {
+            let px = pixel(x, y);
+            if x >= x0 && x <= x1 && y >= y0 && y <= y1 {
+                if (0..3).any(|c| px[c].abs_diff(fill[c]) > 8) {
+                    return None;
+                }
+            } else if (0..3).any(|c| u16::from(px[c]) + 55 > u16::from(fill[c])) {
+                return None;
+            }
+        }
+    }
+    Some(x0)
+}
+
+fn recognize_terminal_row(
+    engine: &mut Ocr,
+    frame: &Frame,
+    [left, top, width, height]: [u32; 4],
+    cancel: &Cancel,
+    upscale: bool,
+) -> Result<Vec<Word>, Error> {
+    check(cancel)?;
+    if frame.rgba.len() as u64 != u64::from(frame.width) * u64::from(frame.height) * 4 {
+        return Err(Error::InvalidFrame);
+    }
+    if !upscale {
+        let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+        let stride = (frame.width * 4) as usize;
+        for y in top..top + height {
+            check(cancel)?;
+            let offset = (y as usize) * stride + (left * 4) as usize;
+            rgba.extend_from_slice(&frame.rgba[offset..offset + (width * 4) as usize]);
+        }
+        let crop = Frame::new(width, height, rgba).map_err(|_| Error::InvalidFrame)?;
+        return engine.recognize(&crop, cancel);
+    }
+    let mut rgba = Vec::with_capacity((width * height * 16) as usize);
+    // 2x linear interpolation on just this row. Use neighboring pixels
+    // inside the crop, without changing the original frame or its OCR.
+    for y in 0..height * 2 {
+        if y % 16 == 0 {
+            check(cancel)?;
+        }
+        let row = y / 2;
+        let row_next = (row + 1).min(height - 1);
+        for x in 0..width * 2 {
+            let col = x / 2;
+            let col_next = (col + 1).min(width - 1);
+            let at = |dy, dx| (((top + dy) * frame.width + left + dx) * 4) as usize;
+            let (a, b, c, d) = (
+                at(row, col),
+                at(row, col_next),
+                at(row_next, col),
+                at(row_next, col_next),
+            );
+            for i in 0..4 {
+                let v = match (x % 2, y % 2) {
+                    (0, 0) => u16::from(frame.rgba[a + i]),
+                    (1, 0) => (u16::from(frame.rgba[a + i]) + u16::from(frame.rgba[b + i])) / 2,
+                    (0, 1) => (u16::from(frame.rgba[a + i]) + u16::from(frame.rgba[c + i])) / 2,
+                    _ => {
+                        (u16::from(frame.rgba[a + i])
+                            + u16::from(frame.rgba[b + i])
+                            + u16::from(frame.rgba[c + i])
+                            + u16::from(frame.rgba[d + i]))
+                            / 4
+                    }
+                };
+                rgba.push(v as u8);
+            }
+        }
+    }
+    let crop = Frame::new(width * 2, height * 2, rgba).map_err(|_| Error::InvalidFrame)?;
+    engine.recognize(&crop, cancel)
+}
+
 /// Returns `Some(fallback_polarity)` when a frame has both substantial dark and
 /// bright regions (e.g., a light document inside dark-mode window chrome).
 pub fn fallback_polarity(frame: &Frame) -> Option<Polarity> {
@@ -480,4 +637,23 @@ mod tests {
         let dark_term = Frame::new(10, 10, term).unwrap();
         assert_eq!(fallback_polarity(&dark_term), None);
     }
+}
+
+#[test]
+fn solid_cursor_requires_uniform_block_and_bare_margin() {
+    let mut frame = Frame::new(48, 40, vec![24; 48 * 40 * 4]).unwrap();
+    for y in 7..27 {
+        for x in 16..26 {
+            let idx = ((y * frame.width + x) * 4) as usize;
+            frame.rgba[idx..idx + 3].fill(190);
+        }
+    }
+    assert_eq!(solid_cursor_left(&frame, [12, 4, 20, 27], 14), Some(16));
+    let index = ((16 * frame.width + 20) * 4) as usize;
+    frame.rgba[index..index + 3].fill(24);
+    assert_eq!(solid_cursor_left(&frame, [12, 4, 20, 27], 14), None);
+    frame.rgba[index..index + 3].fill(190);
+    let adjacent = ((16 * frame.width + 15) * 4) as usize;
+    frame.rgba[adjacent..adjacent + 3].fill(190);
+    assert_eq!(solid_cursor_left(&frame, [12, 4, 20, 27], 14), None);
 }

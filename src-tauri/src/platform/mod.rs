@@ -38,6 +38,16 @@ pub fn snapshot() -> Result<Source, CaptureError> {
         }
     }
 }
+pub fn is_vscode_source(_source: &Source) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        apple_windows::is_vscode_source(_source)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        false
+    }
+}
 pub fn capture(source: Source, cancel: &Cancel) -> Result<(Frame, Option<u64>), CaptureError> {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     {

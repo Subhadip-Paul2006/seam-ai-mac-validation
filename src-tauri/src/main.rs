@@ -180,7 +180,9 @@ fn begin(app: &AppHandle) {
             if engine.settings.lock().unwrap().readiness != "ready" {
                 return Err(Fault::Model);
             }
-            let (frame, picker) = platform::capture(source?, &job.cancel)?;
+            let source = source?;
+            let vscode_owner = platform::is_vscode_source(&source);
+            let (frame, picker) = platform::capture(source, &job.cancel)?;
             let capture = job.elapsed();
             let (width, height) = (frame.width, frame.height);
             let mut reader = engine.ocr.lock().map_err(|_| Fault::Model)?;
@@ -199,6 +201,26 @@ fn begin(app: &AppHandle) {
                 return Err(Fault::Cancelled);
             }
             let mut route = tasks::classify(&words, width, height);
+            if vscode_owner && route.is_unknown() {
+                match seam_ocr::reread_windows_vscode_git(
+                    ocr_ref,
+                    &frame,
+                    &words,
+                    &job.cancel,
+                    vscode_owner,
+                ) {
+                    Ok(Some(rechecked)) => {
+                        let retry = tasks::classify(&rechecked, width, height);
+                        if retry.is_terminal() {
+                            words = rechecked;
+                            route = retry;
+                        }
+                    }
+                    Err(OcrError::Cancelled) => return Err(Fault::Cancelled),
+                    Ok(None) | Err(_) => {}
+                }
+                ocr = job.elapsed();
+            }
             // Retry the alternate OCR polarity only on Windows when no task matched.
             // Retain the same OCR words as the chosen route for opt-in text review.
             if cfg!(target_os = "windows") && route.is_unknown() {
