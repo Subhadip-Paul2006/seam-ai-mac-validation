@@ -41,7 +41,7 @@ pub fn snapshot() -> Result<Source, CaptureError> {
 pub fn is_vscode_source(_source: &Source) -> bool {
     #[cfg(target_os = "windows")]
     {
-        return apple_windows::is_vscode_source(_source);
+        apple_windows::is_vscode_source(_source)
     }
     #[cfg(not(target_os = "windows"))]
     {
