@@ -126,7 +126,15 @@ fn typo(rows: &[Row<'_>], lines: &[String]) -> Option<String> {
         }
         let end = (i + 3).min(lines.len());
         let diag = lines[i..end].join(" ");
-        let bad = DIAG.captures(&diag)?.get(1)?.as_str();
+        let diagnostic = DIAG.captures(&diag)?;
+        let bad = diagnostic.get(1)?.as_str();
+        let mut consumed = 0;
+        let diagnostic_end = (i..end)
+            .find(|&row| {
+                consumed += lines[row].len() + 1;
+                consumed > diagnostic.get(0).unwrap().end()
+            })
+            .unwrap_or(end - 1);
         if GIT.contains(&bad) {
             return None;
         }
@@ -143,6 +151,11 @@ fn typo(rows: &[Row<'_>], lines: &[String]) -> Option<String> {
         if rows[j].iter().rev().take(2).any(|w| w.confidence < 0.6)
             || rows[i].iter().all(|w| w.confidence < 0.55)
         {
+            return None;
+        }
+        // Assess the command and diagnostic, not unrelated window controls.
+        let evidence: Vec<_> = rows[j..=diagnostic_end].iter().flatten().collect();
+        if evidence.iter().filter(|w| w.confidence >= 0.65).count() * 3 < evidence.len() * 2 {
             return None;
         }
         let mut matches = GIT.iter().filter(|s| near(bad.as_bytes(), s.as_bytes()));
@@ -420,10 +433,11 @@ pub fn classify(words: &[Word], width: u32, height: u32) -> Route {
     // The confidence floor is independent of the decision-tree leaf.
     // Reject fragmented, mostly illegible screens rather than filling gaps.
     let quality = words.iter().filter(|w| w.confidence >= 0.65).count();
-    if quality * 3 < words.len() * 2 {
+    let command = typo(&rows, &lines);
+    if quality * 3 < words.len() * 2 && command.is_none() {
         return unknown;
     }
-    if let Some(command) = typo(&rows, &lines) {
+    if let Some(command) = command {
         candidates.push((96, Choice::Command(command)))
     }
     if let Some(table) = grid(&rows, width, height) {

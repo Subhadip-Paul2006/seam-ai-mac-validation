@@ -166,3 +166,119 @@ fn ordinary_terminal_examples_are_unchanged() {
         ));
     }
 }
+
+#[test]
+fn readable_git_pair_survives_unreadable_window_chrome() {
+    let mut words = Vec::new();
+    for (row, line) in [
+        r"PS D:\Synthetic> git statsu",
+        "git: 'statsu' is not a git command. See 'git --help'.",
+        r"PS D:\Synthetic>",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let mut x = 20;
+        for text in line.split_whitespace() {
+            let w = text.len() as u32 * 8;
+            words.push(Word {
+                text: text.into(),
+                x,
+                y: 100 + row as u32 * 28,
+                w,
+                h: 15,
+                confidence: 0.95,
+            });
+            x += w + 7;
+        }
+    }
+    for i in 0..50 {
+        words.push(Word {
+            text: "icon".into(),
+            x: 20 + i * 20,
+            y: 20,
+            w: 12,
+            h: 12,
+            confidence: 0.1,
+        });
+    }
+    assert!(
+        matches!(act(classify(&words, 1400, 720)).task, Task::Terminal { command, .. } if command == "git status")
+    );
+}
+
+#[test]
+fn latest_matching_pair_after_unrelated_git_check() {
+    for bad in ["statsu", "sattus", "remtoe"] {
+        let command = format!("$ git {bad}");
+        let diagnostic = format!("git: '{bad}' is not a git command. See 'git --help'.");
+        let expected = if bad == "remtoe" {
+            "git remote"
+        } else {
+            "git status"
+        };
+        for prompt in ["$", r"PS D:\Synthetic>"] {
+            assert!(
+                matches!(route(&["$ git remote -v", "origin example.invalid (fetch)", &command, &diagnostic, prompt]), Task::Terminal { command, .. } if command == expected)
+            );
+        }
+    }
+}
+
+#[test]
+fn absent_mismatched_stale_and_incomplete_diagnostics_abstain() {
+    for rows in [
+        vec!["$ git statsu", "$"],
+        vec![
+            "$ git remote -v",
+            "git: 'statsu' is not a git command.",
+            "$",
+        ],
+        vec!["$ git haed", "git: 'statsu' is not a git command.", "$"],
+        vec!["$ git statsu", "git: 'statsu' is not a git", "$"],
+        vec![
+            "$ git statsu",
+            "git: 'statsu' is not a git command.",
+            "$ git status",
+        ],
+        vec!["$ git statsu", "git: 'remtoe' is not a git command.", "$"],
+    ] {
+        assert!(matches!(route(&rows), Task::Unknown { .. }), "{rows:?}");
+    }
+}
+
+#[test]
+fn unrelated_footer_is_not_part_of_git_diagnostic_confidence() {
+    let mut words = Vec::new();
+    for (row, line) in ["$ git statsu", "git: 'statsu' is not a git command.", "$"]
+        .iter()
+        .enumerate()
+    {
+        let mut x = 20;
+        for text in line.split_whitespace() {
+            let w = text.len() as u32 * 8;
+            words.push(Word {
+                text: text.into(),
+                x,
+                y: 100 + row as u32 * 28,
+                w,
+                h: 15,
+                confidence: 0.95,
+            });
+            x += w + 7;
+        }
+    }
+    for i in 0..50 {
+        words.push(Word {
+            text: "icon".into(),
+            x: 20 + i * 20,
+            y: 600,
+            w: 12,
+            h: 12,
+            confidence: 0.1,
+        });
+    }
+    assert!(
+        matches!(act(classify(&words, 1400, 720)).task, Task::Terminal { command, .. } if command == "git status")
+    );
+}
