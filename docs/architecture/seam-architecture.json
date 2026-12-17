@@ -1,0 +1,247 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "SEAM · Focused-window assistance",
+    "subtitle": "Local screen capture, offline OCR and explicit consent on desktop",
+    "output": "seam-architecture.html",
+    "locale": "en",
+    "quality_profile": "standard",
+    "feedback_links": false,
+    "viewBox": [
+      1160,
+      500
+    ],
+    "repository": {
+      "url": "https://github.com/Subhadip-Paul2006/seam-ai-mac-validation",
+      "provider": "github",
+      "revision": "f1f0e2b0d030851380dc372faf62d3e1d1013fe7",
+      "link_mode": "web"
+    }
+  },
+  "components": [
+    {
+      "id": "window",
+      "type": "external",
+      "label": "Focused Window",
+      "sublabel": "Selected app only",
+      "pos": [
+        32,
+        178
+      ],
+      "size": [
+        168,
+        66
+      ],
+      "explanation": "The capture source is the foreground desktop window on Windows/macOS or a selected window on supported Linux backends.",
+      "sources": [
+        {
+          "path": "src-tauri/src/platform/mod.rs"
+        }
+      ]
+    },
+    {
+      "id": "capture",
+      "type": "backend",
+      "label": "Native Capture",
+      "sublabel": "OS capture adapter",
+      "pos": [
+        265,
+        178
+      ],
+      "size": [
+        165,
+        66
+      ],
+      "explanation": "The global shortcut starts a cancellable job. The platform adapter captures the selected frame for the Rust worker.",
+      "sources": [
+        {
+          "path": "src-tauri/src/main.rs"
+        },
+        {
+          "path": "src-tauri/src/platform/apple_windows.rs"
+        }
+      ]
+    },
+    {
+      "id": "ocr",
+      "type": "backend",
+      "label": "Local OCR",
+      "sublabel": "Tesseract 5 · English",
+      "pos": [
+        495,
+        178
+      ],
+      "size": [
+        165,
+        66
+      ],
+      "explanation": "The in-process OCR engine verifies its bundled model and yields bounded text and geometry. The app does not upload the captured image.",
+      "sources": [
+        {
+          "path": "crates/seam-ocr/src/lib.rs"
+        },
+        {
+          "path": "crates/seam-ocr/src/native.rs"
+        }
+      ]
+    },
+    {
+      "id": "core",
+      "type": "backend",
+      "label": "Task Router",
+      "sublabel": "Typed local actions",
+      "pos": [
+        725,
+        178
+      ],
+      "size": [
+        165,
+        66
+      ],
+      "explanation": "Pattern and spatial checks produce Git suggestions, tables, replies, contact forms or abstention. Git suggestions are not run.",
+      "sources": [
+        {
+          "path": "crates/seam-core/src/tasks.rs"
+        },
+        {
+          "path": "crates/seam-core/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "id": "review",
+      "type": "frontend",
+      "label": "Review Window",
+      "sublabel": "React / Tauri",
+      "pos": [
+        955,
+        178
+      ],
+      "size": [
+        165,
+        66
+      ],
+      "explanation": "Users inspect corrections, extracted tables, editable reply previews and contact fields. The scratch form stays in memory.",
+      "sources": [
+        {
+          "path": "src/App.tsx"
+        },
+        {
+          "path": "src/ContactForm.tsx"
+        }
+      ]
+    },
+    {
+      "id": "consent",
+      "type": "security",
+      "label": "Native Approval",
+      "sublabel": "Revision-bound ticket",
+      "pos": [
+        725,
+        335
+      ],
+      "size": [
+        165,
+        66
+      ],
+      "explanation": "Backend confirmation validates the current review and revision before permitting clipboard or user-selected TSV output.",
+      "sources": [
+        {
+          "path": "src-tauri/src/main.rs"
+        },
+        {
+          "path": "crates/seam-core/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "id": "output",
+      "type": "external",
+      "label": "Approved Output",
+      "sublabel": "Clipboard or TSV",
+      "pos": [
+        955,
+        335
+      ],
+      "size": [
+        165,
+        66
+      ],
+      "explanation": "Only explicitly approved output leaves the app for a local clipboard or selected TSV path. No Git command execution or email submission.",
+      "sources": [
+        {
+          "path": "src-tauri/src/main.rs"
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "from": "window",
+      "to": "capture",
+      "variant": "emphasis"
+    },
+    {
+      "from": "capture",
+      "to": "ocr"
+    },
+    {
+      "from": "ocr",
+      "to": "core"
+    },
+    {
+      "from": "core",
+      "to": "review",
+      "variant": "emphasis"
+    },
+    {
+      "from": "review",
+      "to": "consent",
+      "variant": "security",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "via": [
+        [
+          1037.5,
+          290
+        ],
+        [
+          807.5,
+          290
+        ]
+      ]
+    },
+    {
+      "from": "consent",
+      "to": "output",
+      "variant": "security"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Read the active context",
+      "items": [
+        "Make a targeted local capture after the shortcut.",
+        "Text and coordinates stay inside the desktop process."
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Return a review, not an action",
+      "items": [
+        "Suggest a Git correction, extract a table or prepare a draft.",
+        "Abstain on insufficient or competing evidence."
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Require approval for side effects",
+      "items": [
+        "Native approval gates clipboard and file writes.",
+        "The contact scratch form does not send or save."
+      ]
+    }
+  ]
+}

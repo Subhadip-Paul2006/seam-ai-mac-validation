@@ -1,0 +1,4 @@
+# Generated artifacts retain the exact reviewed download bytes.
+seam-architecture.svg -text
+seam-architecture.json -text whitespace=cr-at-eol
+seam-architecture.html -text whitespace=-blank-at-eol
