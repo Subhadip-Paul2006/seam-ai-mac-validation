@@ -340,6 +340,321 @@ fn quality_counts<'a>(words: impl IntoIterator<Item = &'a Word>) -> (usize, usiz
     (good, total)
 }
 
+/// A Windows integrated-terminal command reread. All other full-frame words
+/// retain their original evidence, so this cannot remove a competing task.
+pub struct VscodeGitReread {
+    pub bounds: [u32; 4],
+    pub fresh_bounds: [u32; 4],
+    fresh_path: usize,
+    gutter: usize,
+    toolbar_glyph: Option<usize>,
+    caret: Option<usize>,
+    command: Vec<usize>,
+}
+
+fn word_index(words: &[Word], target: &Word) -> Option<usize> {
+    words.iter().position(|word| std::ptr::eq(word, target))
+}
+
+fn windows_path_prompt(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.len() >= 4
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1..3] == *b":\\"
+        && path.ends_with('>')
+        && prompt_body(path) == Some("")
+}
+fn plain_windows_prompt(row: &[&Word]) -> Option<usize> {
+    let first = row.first()?;
+    let offset = usize::from(first.text.eq_ignore_ascii_case("PS"));
+    windows_path_prompt(&row.get(offset)?.text).then_some(offset)
+}
+fn narrow_caret(caret: &Word, path: &Word, char_height: u32) -> bool {
+    caret.w <= char_height + 3
+        && caret.h >= path.h + 4
+        && caret.x >= path.x.saturating_add(path.w)
+        && caret.x.saturating_sub(path.x.saturating_add(path.w)) <= 2 * char_height
+}
+fn known_caret(s: &str) -> bool {
+    matches!(s, "[]" | "[|" | "|]" | "[" | "]" | "|")
+}
+
+/// Locate a genuine PowerShell prompt preceded by a separate VS Code gutter
+/// mark, plus an adjacent Git diagnostic naming the same mistyped command.
+/// No guess is made for a cropped, quoted, mismatched, or later command.
+pub fn vscode_git_reread(
+    words: &[Word],
+    width: u32,
+    height: u32,
+    vscode_owner: bool,
+) -> Option<VscodeGitReread> {
+    if !vscode_owner {
+        return None;
+    }
+    let rows = group(words);
+    let lines: Vec<_> = rows.iter().map(text).collect();
+    let i = lines.iter().rposition(|s| GIT_DIAG_PREFIX.is_match(s))?;
+    let j = i.checked_sub(1)?;
+    let row = &rows[j];
+    let mark = *row.first()?;
+    let ps = *row.get(1)?;
+    if !matches!(mark.text.as_str(), "@" | "\u{25cb}" | "\u{25cf}")
+        || !ps.text.eq_ignore_ascii_case("PS")
+        || ps.confidence < 0.75
+        || !(7..=24).contains(&ps.h)
+        || mark.w > ps.h + 3
+        || mark.h > ps.h + 4
+        || !(2..=ps.h.saturating_mul(2))
+            .contains(&ps.x.saturating_sub(mark.x.saturating_add(mark.w)))
+    {
+        return None;
+    }
+    let rest = row[1..].to_vec();
+    let offset = plain_windows_prompt(&rest)?;
+    if offset != 1 {
+        return None;
+    }
+    let line = text(&rest);
+    let body = prompt_body(&line)?;
+    let command = COMMAND.captures(body)?;
+    let diag = lines[i..(i + 3).min(lines.len())].join(" ");
+    if DIAG.captures(&diag)?.get(1)?.as_str() != command.get(1)?.as_str()
+        || !safe_git_args(command.get(2).map(|m| m.as_str()))
+    {
+        return None;
+    }
+    // The lightbulb and distant editor icons can merge into the empty
+    // prompt's OCR row. Bind it by path-column alignment, not the first word.
+    // Do not interpret a dubious cursor until its own pixel reread proves it.
+    let path_column = row.get(2)?.x;
+    let mut fresh = None;
+    for tail in &rows[i + 1..] {
+        let Some((index, path)) = tail.iter().enumerate().find(|(_, word)| {
+            word.x.abs_diff(path_column) <= 2 * ps.h && windows_path_prompt(&word.text)
+        }) else {
+            continue;
+        };
+        let marker = tail.get(index.checked_sub(1)?)?;
+        if marker.x.abs_diff(ps.x) > 3 * ps.h
+            || !matches!(
+                marker.text.to_ascii_lowercase().as_str(),
+                "ps" | "qs" | "qps"
+            )
+            || fresh.is_some()
+        {
+            return None;
+        }
+        let caret = match &tail[index + 1..] {
+            [] => None,
+            [cursor] if narrow_caret(cursor, path, ps.h) => Some(*cursor),
+            _ => return None,
+        };
+        let left = ps.x.saturating_sub(3);
+        let top = path
+            .y
+            .saturating_sub(5)
+            .min(caret.map_or(path.y, |w| w.y.saturating_sub(2)));
+        let last = caret.unwrap_or(path);
+        let right = last.x.saturating_add(last.w).saturating_add(14).min(width);
+        let bottom = path
+            .y
+            .saturating_add(path.h)
+            .max(last.y.saturating_add(last.h))
+            .saturating_add(3)
+            .min(height);
+        let w = right.checked_sub(left)?;
+        let h = bottom.checked_sub(top)?;
+        if !(48..=1350).contains(&w) || !(15..=51).contains(&h) {
+            return None;
+        }
+        fresh = Some(([left, top, w, h], word_index(words, path)?, caret));
+    }
+    let (fresh_bounds, fresh_path, caret) = fresh?;
+    let caret = match caret {
+        Some(cursor) => Some(word_index(words, cursor)?),
+        None => None,
+    };
+    // The selected window must belong to Code, and recognizable nearby
+    // panel tabs must corroborate this selector. Remove only its chevron.
+    let toolbar_glyph = rows[..j].iter().enumerate().rev().find_map(|(k, r)| {
+        let icon = r.first()?;
+        if icon.text != ">"
+            || !(12..=6 * ps.h).contains(&ps.y.saturating_sub(icon.y))
+            || icon.x >= ps.x
+            || ps.x - icon.x > 6 * ps.h
+        {
+            return None;
+        }
+        let label = r.get(if r.get(1)?.text == "\\" { 2 } else { 1 })?;
+        if label.text != "Terminal" || label.x.abs_diff(ps.x) > 4 * ps.h {
+            return None;
+        }
+        // Active underline and nearby icons can split one visual tab strip
+        // into two OCR rows. Align labels by their own centers, not row membership.
+        let mut nearby: Vec<_> = rows[..k]
+            .iter()
+            .flatten()
+            .copied()
+            .filter(|w| {
+                let dy = icon.y.saturating_sub(w.y);
+                (5..=7 * ps.h).contains(&dy)
+                    && w.x >= icon.x.saturating_sub(8 * ps.h)
+                    && w.x <= ps.x.saturating_add(34 * ps.h)
+            })
+            .collect();
+        nearby.sort_by_key(|w| w.x);
+        let panel = nearby.iter().enumerate().any(|(start, anchor)| {
+            let mut remaining = ["Problems", "Output", "Terminal", "Ports"].into_iter();
+            let mut next = remaining.next();
+            let y = anchor.y + anchor.h / 2;
+            for word in &nearby[start..] {
+                let token = word.text.trim_matches(|c: char| !c.is_ascii_alphabetic());
+                if y.abs_diff(word.y + word.h / 2) <= (ps.h / 2).max(3) && next == Some(token) {
+                    next = remaining.next();
+                }
+            }
+            next.is_none()
+        });
+        panel.then(|| word_index(words, icon)).flatten()
+    });
+    let command_words = &row[3..];
+    if command_words.len() < 2
+        || body
+            .split_whitespace()
+            .ne(command_words.iter().map(|w| w.text.as_str()))
+    {
+        return None;
+    }
+    let prompt_path = row.get(2)?;
+    let left = command_words.first()?.x.saturating_sub(7).max(
+        prompt_path
+            .x
+            .saturating_add(prompt_path.w)
+            .saturating_add(1),
+    );
+    let top = command_words.iter().map(|w| w.y).min()?.saturating_sub(7);
+    let right = command_words
+        .iter()
+        .map(|w| w.x.saturating_add(w.w))
+        .max()?
+        .saturating_add(20)
+        .min(width);
+    let bottom = command_words
+        .iter()
+        .map(|w| w.y.saturating_add(w.h))
+        .max()?
+        .saturating_add(3)
+        .min(height);
+    let w = right.checked_sub(left)?;
+    let h = bottom.checked_sub(top)?;
+    if !(32..=1350).contains(&w) || !(15..=51).contains(&h) {
+        return None;
+    }
+    Some(VscodeGitReread {
+        bounds: [left, top, w, h],
+        fresh_bounds,
+        fresh_path,
+        gutter: word_index(words, mark)?,
+        toolbar_glyph,
+        caret,
+        command: command_words
+            .iter()
+            .map(|word| word_index(words, word))
+            .collect::<Option<_>>()?,
+    })
+}
+
+impl VscodeGitReread {
+    /// Bounds to independently verify a single ambiguous trailing glyph as a
+    /// cursor. Only the already-validated empty-prompt candidate is eligible.
+    pub fn ambiguous_cursor_search(&self, original: &[Word]) -> Option<([u32; 4], u32)> {
+        let cursor = original.get(self.caret?)?;
+        let path = original.get(self.fresh_path)?;
+        if known_caret(&cursor.text) {
+            return None;
+        }
+        let [left, top, width, height] = self.fresh_bounds;
+        let x = cursor
+            .x
+            .saturating_sub(3)
+            .max(path.x.saturating_add(path.w).saturating_add(2));
+        let right = left + width;
+        Some(([x, top, right.checked_sub(x)?, height], path.h))
+    }
+
+    /// Improve confidence only for identical decoded command tokens. Never
+    /// remove or replace a visible argument with a different OCR reading.
+    pub fn reconcile(
+        &self,
+        original: &[Word],
+        reread: &[Word],
+        fresh: &[Word],
+    ) -> Option<Vec<Word>> {
+        self.reconcile_with_verified_cursor(original, reread, fresh, false)
+    }
+
+    /// The optional flag is supplied only by the Windows native pixel path
+    /// after it verifies the original single trailing glyph as a solid cursor.
+    pub fn reconcile_with_verified_cursor(
+        &self,
+        original: &[Word],
+        reread: &[Word],
+        fresh: &[Word],
+        verified_solid_cursor: bool,
+    ) -> Option<Vec<Word>> {
+        let fresh_rows = group(fresh);
+        let [fresh] = fresh_rows.as_slice() else {
+            return None;
+        };
+        if !fresh.first()?.text.eq_ignore_ascii_case("PS")
+            || plain_windows_prompt(fresh)? != 1
+            || !fresh[1]
+                .text
+                .eq_ignore_ascii_case(&original.get(self.fresh_path)?.text)
+        {
+            return None;
+        }
+        let original_caret = self.caret.and_then(|index| original.get(index));
+        match &fresh[2..] {
+            [] => {}
+            [cursor]
+                if narrow_caret(cursor, fresh[1], fresh[0].h)
+                    && (known_caret(&cursor.text)
+                        || original_caret.is_some_and(|word| known_caret(&word.text))
+                        || (verified_solid_cursor && original_caret.is_some())) => {}
+            _ => return None,
+        }
+        let rows = group(reread);
+        let [row] = rows.as_slice() else {
+            return None;
+        };
+        let reread_command = row.as_slice();
+        if reread_command.len() != self.command.len() {
+            return None;
+        }
+        let mut fixed = original.to_vec();
+        for (&index, word) in self.command.iter().zip(reread_command) {
+            let initial = fixed.get_mut(index)?;
+            if initial.text != word.text || word.confidence < 0.6 {
+                return None;
+            }
+            initial.confidence = initial.confidence.max(word.confidence);
+        }
+        Some(
+            fixed
+                .into_iter()
+                .enumerate()
+                .filter_map(|(index, word)| {
+                    (index != self.gutter
+                        && Some(index) != self.caret
+                        && Some(index) != self.toolbar_glyph)
+                        .then_some(word)
+                })
+                .collect(),
+        )
+    }
+}
+
 fn typo(rows: &[Row<'_>], lines: &[String]) -> Option<(String, usize, usize)> {
     for i in (0..lines.len()).rev() {
         if !GIT_DIAG_PREFIX.is_match(&lines[i]) {
@@ -714,6 +1029,9 @@ pub struct Route {
 impl Route {
     pub fn is_unknown(&self) -> bool {
         matches!(self.choice, Choice::Unknown(..))
+    }
+    pub fn is_terminal(&self) -> bool {
+        matches!(self.choice, Choice::Command(_))
     }
 }
 enum Choice {

@@ -81,6 +81,8 @@ fn convert<'a>(
     Ok(rgba)
 }
 
+#[cfg(target_os = "windows")]
+pub use native::is_vscode_source;
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 pub use native::{capture, selected_window, Source};
 
@@ -116,6 +118,8 @@ mod native {
     unsafe extern "C" {
         fn seam_selected_window() -> Source;
         fn seam_capture_window(target: Source, request: Request) -> i32;
+        #[cfg(target_os = "windows")]
+        fn seam_source_is_vscode(target: *const Source) -> i32;
     }
 
     extern "C" fn cancelled(context: *mut c_void) -> i32 {
@@ -170,6 +174,12 @@ mod native {
             }
         }
         Ok(source)
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn is_vscode_source(source: &Source) -> bool {
+        // SAFETY: Native reads this plain record only during this call.
+        unsafe { seam_source_is_vscode(source) == 1 }
     }
 
     /// Invoke on a blocking worker, never the UI thread.
