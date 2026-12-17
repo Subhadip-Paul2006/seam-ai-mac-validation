@@ -15,8 +15,9 @@ Seam is a local desktop assistant for **PS4: A private AI helper that sees your 
 
 ## Demo video
 
-- **[Watch or download the judge demo (MP4, 3:37)](https://github.com/Subhadip-Paul2006/seam-ai-mac-validation/releases/download/judge-demo-2026-12-17/SEAM-Demo-Final-Screenshot-Pairs.mp4)** · [Release notes](https://github.com/Subhadip-Paul2006/seam-ai-mac-validation/releases/tag/judge-demo-2026-12-17) · [All Releases](https://github.com/Subhadip-Paul2006/seam-ai-mac-validation/releases).
-- The silent video is a walkthrough assembled from actual Windows screenshots, not a continuous screen recording. It does not show the separate standalone PowerShell runs or a successful VS Code run. This release contains the video, not a runnable installer.
+- **[Watch or download the judge demo (MP4, 3:30)](https://github.com/Subhadip-Paul2006/seam-ai-mac-validation/releases/download/judge-demo-2026-12-17/SEAM-Final-Live-Evidence.mp4)** · [Release notes](https://github.com/Subhadip-Paul2006/seam-ai-mac-validation/releases/tag/judge-demo-2026-12-17) · [All Releases](https://github.com/Subhadip-Paul2006/seam-ai-mac-validation/releases).
+- The silent video is a walkthrough assembled from actual Windows screenshots, not a continuous screen recording. It includes standalone PowerShell successes and two VS Code failures, not a successful VS Code run. This release includes demo materials, not a runnable installer.
+- [Reproduction evidence](docs/judge-evidence.md) · [Shot index](docs/judge-video-index.md) · [Pitch deck](https://github.com/Subhadip-Paul2006/seam-ai-mac-validation/releases/download/judge-demo-2026-12-17/SEAM-Pitch-Deck-Final.pptx) · [Voiceover script](https://github.com/Subhadip-Paul2006/seam-ai-mac-validation/releases/download/judge-demo-2026-12-17/SEAM-Voiceover-Final.txt) · [Earlier walkthrough (3:37)](https://github.com/Subhadip-Paul2006/seam-ai-mac-validation/releases/download/judge-demo-2026-12-17/SEAM-Demo-Final-Screenshot-Pairs.mp4).
 - **Reproduce without a video:** follow the [judge walkthrough](SETUP.md#judge-walkthrough). It uses synthetic fixtures and distinguishes a live attempt from a screenshot walkthrough.
 
 ## What to try

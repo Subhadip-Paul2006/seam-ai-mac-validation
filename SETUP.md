@@ -16,7 +16,9 @@ Use an approved test machine and a synthetic workspace. Keep personal tabs, mess
 
 ## Demo video
 
-**[Download the judge demo (MP4, 3:37)](https://github.com/Subhadip-Paul2006/seam-ai-mac-validation/releases/download/judge-demo-2026-12-17/SEAM-Demo-Final-Screenshot-Pairs.mp4)** from the [judge demo release](https://github.com/Subhadip-Paul2006/seam-ai-mac-validation/releases/tag/judge-demo-2026-12-17). This silent walkthrough uses actual Windows screenshots; it is not continuous footage and does not show a standalone PowerShell or successful VS Code run. See [all releases](https://github.com/Subhadip-Paul2006/seam-ai-mac-validation/releases) for future assets. The walkthrough does not replace a live reproduction or an independent benchmark.
+**[Download the judge demo (MP4, 3:30)](https://github.com/Subhadip-Paul2006/seam-ai-mac-validation/releases/download/judge-demo-2026-12-17/SEAM-Final-Live-Evidence.mp4)** from the [judge demo release](https://github.com/Subhadip-Paul2006/seam-ai-mac-validation/releases/tag/judge-demo-2026-12-17). This silent walkthrough uses actual Windows screenshots; it is not continuous footage. It includes standalone PowerShell successes and two VS Code failures, not a successful VS Code run. See [all releases](https://github.com/Subhadip-Paul2006/seam-ai-mac-validation/releases) for future assets. The walkthrough does not replace a live reproduction or an independent benchmark.
+
+[Reproduction evidence](docs/judge-evidence.md) · [Shot index](docs/judge-video-index.md) · [Pitch deck](https://github.com/Subhadip-Paul2006/seam-ai-mac-validation/releases/download/judge-demo-2026-12-17/SEAM-Pitch-Deck-Final.pptx) · [Voiceover script](https://github.com/Subhadip-Paul2006/seam-ai-mac-validation/releases/download/judge-demo-2026-12-17/SEAM-Voiceover-Final.txt) · [Earlier walkthrough (3:37)](https://github.com/Subhadip-Paul2006/seam-ai-mac-validation/releases/download/judge-demo-2026-12-17/SEAM-Demo-Final-Screenshot-Pairs.mp4).
 
 ## Before you start
 
