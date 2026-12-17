@@ -302,3 +302,43 @@ fn unrelated_footer_is_not_part_of_git_diagnostic_confidence() {
         matches!(act(classify(&words, 1400, 720)).task, Task::Terminal { command, .. } if command == "git status")
     );
 }
+
+#[test]
+fn acceptance_git_command_family_matrix() {
+    // Synthetic diagnostics only: these strings are never passed to a shell.
+    for (typo, expected) in [
+        ("statsu", Some("git status")),
+        ("lgo", Some("git log")),
+        ("dif", Some("git diff")),
+        ("dffi", None), // Two edits: outside the documented matcher.
+        ("shwo", Some("git show")),
+        ("brahch", Some("git branch")),
+        ("remtoe", Some("git remote")),
+        ("ftech", None),
+        ("plul", None),
+        ("psuh", None),
+        ("ad", None),
+        ("comimt", None),
+        ("swtich", None),
+        ("chekcout", None),
+        ("megre", None),
+        ("reabse", None),
+        ("stahs", None),
+        ("tga", None),
+        ("reste", None),
+        ("claen", None),
+    ] {
+        let prompt = format!(r"PS D:\Synthetic> git {typo}");
+        let diagnostic = format!("git: '{typo}' is not a git command. See 'git --help'.");
+        match (
+            route(&[&prompt, &diagnostic, r"PS D:\Synthetic>"]),
+            expected,
+        ) {
+            (Task::Terminal { command, .. }, Some(expected)) => {
+                assert_eq!(command, expected, "{typo}");
+            }
+            (Task::Unknown { .. }, None) => {}
+            _ => panic!("unexpected routing for synthetic Git typo: {typo}"),
+        }
+    }
+}
