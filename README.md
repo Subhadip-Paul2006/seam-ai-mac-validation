@@ -1,6 +1,6 @@
 # Seam
 
-**Review a Git correction, recover a visible table or draft a reply without opening a browser.** Seam reads a single source you choose. Local OCR and a small deterministic classifier return one editable result or an explicit “No clear match.” It never runs the suggested command or sends mail.
+**Review a Git correction, recover a visible table or draft a reply without opening a browser.** Seam reads a single source you choose. Local OCR and a small deterministic classifier return one editable result or an explicit “No clear match.” When no task matches, choose **Review detected text** to inspect and edit ordinary text. Seam never runs the suggested command or sends mail.
 
 This is a **review branch**. The live three-app demo, the strict 1,500 ms target and independent network audit are not verified. Start with [progress](docs/progress.md), [the operator guide](docs/demo.md) and [the evidence procedure](docs/verification.md).
 
@@ -8,7 +8,7 @@ This is a **review branch**. The live three-app demo, the strict 1,500 ms target
 
 1. Prepare the local runtime below. Launch Seam and wait for **Local reader**.
 2. In Windows, macOS or X11, focus a different app’s visible window. Use the **Shortcut** shown in Seam. The first choice is **Ctrl + Shift + J** on macOS and **Ctrl + Shift + Space** on Windows and X11. If a shortcut is taken or opens another app, try a different preset. Capture starts immediately on the hotkey. Closing or minimizing the window keeps Seam running; choose **Quit** to exit.
-3. On Wayland, follow the portal shortcut dialog or use **Choose source**. Select one source each time and check what is included. No permission means no result. Do not choose personal content for a demo.
+3. On Wayland, follow the portal shortcut dialog or use **Choose source**. Select one source each time and check what is included. The timing breakdown shows the system picker interval within capture time. No permission means no result. Do not choose personal content for a demo.
 4. Review the suggestion. Edit draft text or table cells as needed. **Esc** while Seam is focused clears the preview. Copy or Save starts a separate native review. Confirm the exact content and destination, or cancel. Existing files cannot be overwritten.
 
 Clipboard managers and sync folders may retain or transmit approved outputs. Use a local destination and disable syncing for the demonstration. Use **Quit** to release the shortcut.
@@ -69,7 +69,7 @@ Outputs live under `src-tauri/target/release/bundle/`. Inspect extracted resourc
 
 ## Design boundaries
 
-- **Rust owns the request.** A global shortcut edge or manual trigger starts a monotonic timer. A source-specific adapter acquires a single frame. A newer request cancels the previous one. No raw pixel buffer, window title or complete transcript crosses the webview boundary.
+- **Rust owns the request.** A global shortcut edge or manual trigger starts a monotonic timer. A source-specific adapter acquires a single frame. A newer request cancels the previous one. Raw pixels and window metadata stay outside the webview. For an unmatched capture, Rust can hold up to 4,096 UTF-8 bytes of recognized text in the active session. Only **Review detected text** opens this preview in the webview. Partial previews are marked. Dismissal, expiry or a new capture clears the session.
 - **No generic bridge.** The panel receives only the proposed result and evidence. A one-use Rust ticket binds request, revision, operation, payload and destination. A system confirmation is required at commit time; clipboard and new-TSV writes are the only output operations. An unapproved choice is discarded.
 - **Local, bounded decisions.** Tesseract 5 runs English LSTM inference on CPU. A reproducible decision tree uses text patterns, spatial rows, diagnostic matching and OCR legibility. Its score is a heuristic, not a calibrated probability. No remote model, general-purpose language generator, shell, email API, updater or analytics plugin.
 - **Limits.** One readable region works best. Complex page layouts, tiny fonts and unrelated foreground controls can cause false matches or abstention. The table recognizer expects an alphabetic header and at least two aligned numeric rows; merged cells are unsupported. The reply composer uses explicit slots and cautious templates. Inspect every output. Dismissed content is not an app history entry; that does not guarantee OS-level memory erasure.

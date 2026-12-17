@@ -167,7 +167,7 @@ fn one_source(mut streams: Vec<(u32, Reply)>) -> Result<(u32, Option<u64>)> {
     Ok((id, serial))
 }
 
-async fn choose(session: &Session<'_>) -> Result<Frame> {
+async fn choose(session: &Session<'_>) -> Result<(Frame, u64)> {
     let api = &session.api;
     let available: u32 = api
         .get_property("AvailableSourceTypes")
@@ -181,15 +181,17 @@ async fn choose(session: &Session<'_>) -> Result<Frame> {
     options.insert("types", Value::from(sources));
     options.insert("multiple", Value::from(false));
     // Defaults: no persistence, no restore token, hidden cursor.
+    let start = std::time::Instant::now();
     request(api, "SelectSources", &(&session.path, options)).await?;
     let mut fields = request(api, "Start", &(&session.path, "", opts("Start"))).await?;
+    let picker = seam_core::millis(start.elapsed());
     let streams = fields.remove("streams").ok_or(CaptureError::Unavailable)?;
     let (node, serial) = one_source(streams.try_into().map_err(|_| CaptureError::Failed)?)?;
     let fd: zbus::zvariant::OwnedFd = api
         .call("OpenPipeWireRemote", &(&session.path, Options::new()))
         .await
         .map_err(failure)?;
-    frame(fd.into(), node, serial).await
+    Ok((frame(fd.into(), node, serial).await?, picker))
 }
 
 // Scoped stop covers cancellation, disappearing windows and early returns.
@@ -327,6 +329,14 @@ fn pack(bytes: &[u8], width: u32, height: u32, offset: usize, stride: i32) -> Re
     if (stride.unsigned_abs() as usize) < row {
         return Err(CaptureError::Failed);
     }
+    // Common PipeWire layout. Copy only the visible contiguous region.
+    if stride > 0 && stride as usize == row {
+        let end = offset
+            .checked_add(pixels as usize * 4)
+            .ok_or(CaptureError::Failed)?;
+        let visible = bytes.get(offset..end).ok_or(CaptureError::Failed)?;
+        return Frame::new(width, height, visible.to_vec());
+    }
     let mut rgba = Vec::with_capacity(pixels as usize * 4);
     for y in 0..height as usize {
         let start = row_start(offset, stride, y)?;
@@ -354,7 +364,7 @@ fn run<T>(future: impl std::future::Future<Output = Result<T>>) -> Result<T> {
 }
 
 /// Call from Seam's synchronous capture worker, never the main GTK thread.
-pub fn capture(cancel: &Cancel) -> Result<Frame> {
+pub fn capture(cancel: &Cancel) -> Result<(Frame, u64)> {
     if cancel.is_cancelled() {
         return Err(CaptureError::Cancelled);
     }
@@ -593,6 +603,36 @@ mod tests {
             frame.width as usize * frame.height as usize * 4
         );
         assert!(frame.rgba.chunks_exact(4).any(|px| px[0] > 0));
+    }
+
+    #[test]
+    #[ignore = "Needs GStreamer pngdec and local Tesseract"]
+    fn synthetic_window_through_gstreamer_and_ocr() {
+        gst::init().unwrap();
+        let source = gst::parse::bin_from_description("filesrc name=file ! pngdec", true).unwrap();
+        source.by_name("file").unwrap().set_property(
+            "location",
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../fixtures/ocr/terminal-light.png"
+            ),
+        );
+        let frame = run(read_source(source.upcast())).unwrap();
+        let mut reader = seam_ocr::Ocr::load(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("resources/ocr")
+                .as_path(),
+        )
+        .unwrap();
+        let words = reader.recognize(&frame, &Cancel::default()).unwrap();
+        let result = seam_core::tasks::act(seam_core::tasks::classify(
+            &words,
+            frame.width,
+            frame.height,
+        ));
+        assert!(
+            matches!(result.task, seam_core::Task::Terminal {command,..} if command=="git status")
+        );
     }
 
     #[test]

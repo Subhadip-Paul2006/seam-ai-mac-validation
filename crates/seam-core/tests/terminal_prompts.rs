@@ -342,3 +342,44 @@ fn acceptance_git_command_family_matrix() {
         }
     }
 }
+
+#[test]
+fn linux_prompt_with_directory_and_branch() {
+    for prompt in [
+        "➜ seam git:(main) ✗",
+        "❯ ~/Projects/seam",
+        "sam@fedora:~/seam $",
+    ] {
+        let command = format!("{prompt} git brahch");
+        assert!(
+            matches!(route(&[&command, ERROR, prompt]),Task::Terminal{command,..} if command=="git branch")
+        );
+        let newer = format!("{prompt} git log");
+        assert!(matches!(
+            route(&[&command, ERROR, &newer]),
+            Task::Unknown { .. }
+        ));
+        assert!(matches!(
+            route(&[&format!("{command} && echo bad"), ERROR]),
+            Task::Unknown { .. }
+        ));
+    }
+}
+
+#[test]
+fn ocr_arrow_requires_matching_empty_branch_prompt() {
+    let command = "> seam git:(main) X git statsu";
+    let diagnostic = "git: ‘'statsu' is not a git command. See 'git --help'.";
+    let fresh = "> seam git:(main) xX";
+    assert!(
+        matches!(route(&[command,diagnostic,fresh]),Task::Terminal{command,..} if command=="git status")
+    );
+    for lines in [
+        vec![command, diagnostic],
+        vec![command, diagnostic, "> seam git:(other) X"],
+        vec!["Subject: copied console", command, diagnostic, fresh],
+        vec![command, diagnostic, fresh, "> seam git:(main) X git log"],
+    ] {
+        assert!(matches!(route(&lines), Task::Unknown { .. }));
+    }
+}

@@ -112,6 +112,10 @@ pub enum Task {
     Reply {
         draft: String,
     },
+    Text {
+        content: String,
+        truncated: bool,
+    },
     Unknown {
         reason: String,
     },
@@ -151,6 +155,8 @@ impl From<CaptureError> for Fault {
 #[derive(Clone, Copy, Default, Debug, Serialize)]
 pub struct Times {
     pub capture: u64,
+    /// Subset of capture spent negotiating and selecting the source.
+    pub picker: Option<u64>,
     pub ocr: u64,
     pub routing: u64,
     pub action: u64,
@@ -176,6 +182,7 @@ impl Job {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Edit {
     Terminal,
+    Text { content: String },
     Reply { draft: String },
     Table { cells: Vec<Vec<String>> },
 }
@@ -214,6 +221,7 @@ pub struct Session {
     generation: u64,
     current: Option<Job>,
     result: Option<Review>,
+    fallback: Option<Task>,
     timings: Option<Times>,
     shown: Option<Instant>,
     sequence: u64,
@@ -237,6 +245,7 @@ impl Session {
             job.cancel.cancel()
         }
         self.result = None;
+        self.fallback = None;
         self.shown = None;
         self.timings = None;
         self.pending = None;
@@ -258,6 +267,38 @@ impl Session {
         self.timings = Some(times);
         true
     }
+    /// Keep unmatched text in the active Rust session until explicitly requested.
+    pub fn finish_capture(
+        &mut self,
+        id: u64,
+        now: Instant,
+        result: Review,
+        times: Times,
+        words: &[Word],
+    ) -> Option<bool> {
+        let unmatched = matches!(result.task, Task::Unknown { .. });
+        if !self.finish(id, now, result, times) {
+            return None;
+        }
+        if unmatched {
+            self.fallback = tasks::preview_text(words);
+        }
+        Some(self.fallback.is_some())
+    }
+
+    pub fn reveal_text(&mut self, id: u64, now: Instant) -> Option<Review> {
+        if !self.live(id, now) || self.shown.is_none() {
+            return None;
+        }
+        let review = Review {
+            task: self.fallback.take()?,
+            evidence: "Local OCR · Check for mistakes and sensitive information".into(),
+            score: 0,
+        };
+        self.result = Some(review.clone());
+        Some(review)
+    }
+
     pub fn presented(&mut self, id: u64, now: Instant) -> Option<Times> {
         if !self.live(id, now) {
             return None;
@@ -285,6 +326,11 @@ impl Session {
         let task = &mut self.result.as_mut().ok_or(Rejection::Invalid)?.task;
         self.pending = None;
         match (task, edit) {
+            (Task::Text { content, .. }, Edit::Text { content: value })
+                if value.len() <= 4096 && safe_text(&value) =>
+            {
+                *content = value
+            }
             (Task::Reply { draft }, Edit::Reply { draft: d })
                 if d.len() <= 2048 && safe_text(&d) =>
             {
@@ -319,6 +365,7 @@ impl Session {
         let task = &self.result.as_ref().ok_or(Rejection::Invalid)?.task;
         let payload = match (task, &target) {
             (Task::Terminal { command, .. }, Target::Clipboard) => command.clone(),
+            (Task::Text { content, .. }, Target::Clipboard) => content.clone(),
             (Task::Reply { draft }, Target::Clipboard) => draft.clone(),
             (Task::Table { cells, .. }, Target::Clipboard) => tasks::tsv(cells),
             (Task::Table { cells, .. }, Target::Save(path))

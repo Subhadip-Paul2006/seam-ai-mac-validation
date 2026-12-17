@@ -15,12 +15,21 @@ macro_rules! pattern {
 // paths and a separated user@host marker can contain whitespace after OCR.
 pattern!(
     PROMPT,
-    r#"^(?:(?i:PS)[ \t]+[A-Za-z]:\\[^[:cntrl:]"*/:<>?|\x60;&]{0,80}>|[A-Za-z0-9_.-]{1,40}@[A-Za-z0-9_.-]{1,40}[ \t]+[$%]|[^\s;&|<>]{0,80}[$%>#])[ \t]*"#
+    r#"^(?:[➜❯➤][ \t]+[A-Za-z0-9._~/+-]{1,100}(?:[ \t]+|$)|[A-Za-z0-9_.-]{1,40}@[A-Za-z0-9_.-]{1,40}:[A-Za-z0-9_./~+-]{1,100}[ \t]+[$%#]|(?i:PS)[ \t]+[A-Za-z]:\\[^[:cntrl:]"*/:<>?|\x60;&]{0,80}>|[A-Za-z0-9_.-]{1,40}@[A-Za-z0-9_.-]{1,40}[ \t]+[$%]|[^\s;&|<>]{0,80}[$%>#])[ \t]*"#
+);
+// OCR often renders a Zsh arrow as ">" and its dirty-tree glyph as X.
+// Require a complete branch segment before interpreting these as a prompt.
+pattern!(
+    ZSH_BRANCH,
+    r"^([➜❯➤>][ \t]+[A-Za-z0-9._~/+-]{1,100}[ \t]+git:\([A-Za-z0-9_./-]{1,80}\))(?:[ \t]+(?:[✗✘*×]|[xX]{1,2}))?(?:[ \t]+|$)"
 );
 pattern!(COMMAND, r"^git\s+([a-z]{2,16})$");
 
 fn prompt_body(line: &str) -> Option<&str> {
-    PROMPT.find(line).map(|prompt| &line[prompt.end()..])
+    ZSH_BRANCH
+        .find(line)
+        .or_else(|| PROMPT.find(line))
+        .map(|prompt| &line[prompt.end()..])
 }
 // OCR can split the colon into a separate token. Keep the prefix anchored.
 pattern!(GIT_DIAG_PREFIX, r"^git[ \t]*:");
@@ -75,7 +84,10 @@ fn group(words: &[Word]) -> Vec<Row<'_>> {
     for w in ordered {
         if let Some(row) = rows.last_mut() {
             let p = row[0];
-            if (p.y + p.h / 2).abs_diff(w.y + w.h / 2) * 2 <= p.h.max(w.h) {
+            // A tall toolbar icon or page thumbnail can overlap the header's
+            // bounding box without sharing its text baseline.
+            let tolerance = p.h.max(w.h).min(p.h.min(w.h) * 4 / 3);
+            if (p.y + p.h / 2).abs_diff(w.y + w.h / 2) * 2 <= tolerance {
                 row.push(w);
                 continue;
             }
@@ -93,6 +105,46 @@ fn text(row: &Row<'_>) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
+pub(super) fn preview_text(words: &[Word]) -> Option<Task> {
+    // Only accept bounded OCR output. Avoid splitting UTF-8 or partial words.
+    if words.is_empty()
+        || words.len() > 2500
+        || words.iter().any(|w| {
+            w.x.saturating_add(w.w) > 65536
+                || w.y.saturating_add(w.h) > 65536
+                || w.text.len() > 256
+                || !super::safe_text(&w.text)
+        })
+    {
+        return None;
+    }
+    let mut content = String::new();
+    for row in group(words) {
+        for (index, word) in row.iter().enumerate() {
+            let token = word.text.trim();
+            let separator = if content.is_empty() {
+                ""
+            } else if index == 0 {
+                "\n"
+            } else {
+                " "
+            };
+            if content.len() + token.len() + separator.len() > 4096 {
+                return Some(Task::Text {
+                    content,
+                    truncated: true,
+                });
+            }
+            content.push_str(separator);
+            content.push_str(token);
+        }
+    }
+    (!content.is_empty()).then_some(Task::Text {
+        content,
+        truncated: false,
+    })
+}
+
 /// Exactly one transposition, insertion, substitution or deletion. Ties abstain.
 fn near(a: &[u8], b: &[u8]) -> bool {
     if a == b || a.len().abs_diff(b.len()) > 1 {
@@ -113,15 +165,24 @@ fn typo(rows: &[Row<'_>], lines: &[String]) -> Option<String> {
         if !GIT_DIAG_PREFIX.is_match(&lines[i]) {
             continue;
         }
-        if lines[..i]
-            .iter()
-            .any(|l| HISTORY.is_match(l) || l.to_ascii_lowercase().starts_with("subject:"))
-            || lines[i + 1..].iter().any(|l| {
-                l.starts_with("git ")
-                    || (l.len() > 1 && l.starts_with(['$', '%', '#']))
-                    || prompt_body(l).is_some_and(|body| !body.is_empty())
+        // A leading ">" could be quoted mail. Only accept it when the
+        // matching empty prompt is also visible after the error.
+        let j = i.checked_sub(1)?;
+        let repeated_prompt = ZSH_BRANCH.captures(&lines[j]).is_some_and(|prefix| {
+            lines[i + 1..].iter().any(|line| {
+                ZSH_BRANCH
+                    .captures(line)
+                    .is_some_and(|tail| tail[1] == prefix[1] && tail[0].len() == line.len())
             })
-        {
+        });
+        if lines[..i].iter().enumerate().any(|(index, l)| {
+            (HISTORY.is_match(l) && !(index == j && repeated_prompt))
+                || l.to_ascii_lowercase().starts_with("subject:")
+        }) || lines[i + 1..].iter().any(|l| {
+            l.starts_with("git ")
+                || (l.len() > 1 && l.starts_with(['$', '%', '#']))
+                || prompt_body(l).is_some_and(|body| !body.is_empty())
+        }) {
             return None;
         }
         let end = (i + 3).min(lines.len());
@@ -138,7 +199,6 @@ fn typo(rows: &[Row<'_>], lines: &[String]) -> Option<String> {
         if GIT.contains(&bad) {
             return None;
         }
-        let j = i.checked_sub(1)?;
         let line = &lines[j];
         if COMMAND
             .captures(prompt_body(line).unwrap_or(line))?
@@ -403,17 +463,19 @@ enum Choice {
     Command(String),
     Grid(Grid),
     Request(Request),
-    None,
+    Unknown(&'static str, &'static str),
 }
 /// Binary features: matched diagnostic and unique safe command, spatial grid,
 /// request with a grounded slot. Penalize competing evidence by abstaining.
 pub fn classify(words: &[Word], width: u32, height: u32) -> Route {
-    let unknown = Route {
-        choice: Choice::None,
+    let unknown = |evidence, reason| Route {
+        choice: Choice::Unknown(evidence, reason),
         score: 0,
     };
-    if words.is_empty()
-        || words.len() > 2500
+    if words.is_empty() {
+        return unknown("No text detected", "Choose a window with visible text. Zoom in and wait for the page to load before trying again.");
+    }
+    if words.len() > 2500
         || width > 65536
         || height > 65536
         || words.iter().any(|w| {
@@ -425,7 +487,10 @@ pub fn classify(words: &[Word], width: u32, height: u32) -> Route {
                 || !super::safe_text(&w.text)
         })
     {
-        return unknown;
+        return unknown(
+            "Could not process this source",
+            "Choose a smaller window with just the content you want to review.",
+        );
     }
     let rows = group(words);
     let lines: Vec<_> = rows.iter().map(text).collect();
@@ -435,7 +500,10 @@ pub fn classify(words: &[Word], width: u32, height: u32) -> Route {
     let quality = words.iter().filter(|w| w.confidence >= 0.65).count();
     let command = typo(&rows, &lines);
     if quality * 3 < words.len() * 2 && command.is_none() {
-        return unknown;
+        return unknown(
+            "Text was difficult to read",
+            "Zoom in on the text and choose one window. For a PDF, try presentation mode.",
+        );
     }
     if let Some(command) = command {
         candidates.push((96, Choice::Command(command)))
@@ -444,15 +512,21 @@ pub fn classify(words: &[Word], width: u32, height: u32) -> Route {
         candidates.push((if table.warning { 79 } else { 92 }, Choice::Grid(table)))
     }
     if let Some(message) = request(&lines) {
-        if words.iter().filter(|w| w.confidence >= 0.65).count() * 4 >= words.len() * 3 {
+        if quality * 4 >= words.len() * 3 {
             candidates.push((
                 if message.when.is_empty() { 74 } else { 88 },
                 Choice::Request(message),
             ))
         }
     }
-    if candidates.len() != 1 {
-        return unknown;
+    if candidates.is_empty() {
+        return unknown("Text detected, no supported task found", "Choose one window showing a mistyped Git command with its error, a table with headers and two numeric rows, or an email asking for a meeting or document. For PDFs, try presentation mode.");
+    }
+    if candidates.len() > 1 {
+        return unknown(
+            "Multiple possible tasks",
+            "Show only one task in the selected window and try again.",
+        );
     }
     let (weight, choice) = candidates.pop().unwrap();
     // Heuristic match strength, not a probability of correctness.
@@ -481,11 +555,11 @@ pub fn act(route: Route) -> Review {
             Task::Reply { draft: compose(r) },
             "Visible request above quoted history",
         ),
-        Choice::None => (
+        Choice::Unknown(evidence, reason) => (
             Task::Unknown {
-                reason: "Focus a single, legible request, Git error or table and try again.".into(),
+                reason: reason.into(),
             },
-            "Insufficient or competing evidence",
+            evidence,
         ),
     };
     Review {

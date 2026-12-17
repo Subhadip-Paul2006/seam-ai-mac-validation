@@ -119,6 +119,14 @@ fn revise(
         .map_err(|_| "Could not apply this edit. Review length or try again.")
 }
 #[tauri::command]
+fn reveal_text(engine: State<'_, Shared>, id: u64) -> Option<seam_core::Review> {
+    engine
+        .session
+        .lock()
+        .unwrap()
+        .reveal_text(id, Instant::now())
+}
+#[tauri::command]
 fn manual(app: AppHandle) {
     if platform::wayland() {
         begin(&app);
@@ -172,7 +180,7 @@ fn begin(app: &AppHandle) {
             if engine.settings.lock().unwrap().readiness != "ready" {
                 return Err(Fault::Model);
             }
-            let frame = platform::capture(source?, &job.cancel)?;
+            let (frame, picker) = platform::capture(source?, &job.cancel)?;
             let capture = job.elapsed();
             let (width, height) = (frame.width, frame.height);
             let mut reader = engine.ocr.lock().map_err(|_| Fault::Model)?;
@@ -191,23 +199,26 @@ fn begin(app: &AppHandle) {
                 return Err(Fault::Cancelled);
             }
             let route = tasks::classify(&words, width, height);
-            drop(words);
             let routing = job.elapsed();
             let result = tasks::act(route);
             let times = Times {
                 capture,
+                picker,
                 ocr: ocr - capture,
                 routing: routing - ocr,
                 action: job.elapsed() - routing,
                 ..Times::default()
             };
-            if engine
-                .session
-                .lock()
-                .unwrap()
-                .finish(id, Instant::now(), result.clone(), times)
-            {
-                let _ = app.emit_to("main", "review", (id, result));
+            let finished = engine.session.lock().unwrap().finish_capture(
+                id,
+                Instant::now(),
+                result.clone(),
+                times,
+                &words,
+            );
+            drop(words);
+            if let Some(has_text) = finished {
+                let _ = app.emit_to("main", "review", (id, result, has_text));
                 reveal(&app)
             }
             Ok::<(), Fault>(())
@@ -451,6 +462,7 @@ fn main() {
             quit,
             keep_in_background,
             manual,
+            reveal_text,
             dismiss,
             presented,
             revise,

@@ -176,3 +176,26 @@ fn offline_cpu() {
         .unwrap();
     assert!(words.iter().any(|word| word.text == "statsu"));
 }
+
+#[test]
+#[ignore = "Needs local Tesseract and English assets"]
+fn large_terminal_window() {
+    let mut engine = Ocr::load(Path::new(ASSETS)).unwrap();
+    let source = fixture("terminal-light", 1);
+    let mut frame = Frame::new(1920, 1080, vec![255; 1920 * 1080 * 4]).unwrap();
+    for (dst, src) in frame
+        .rgba
+        .chunks_exact_mut(1920 * 4)
+        .zip(source.rgba.chunks_exact(source.width as usize * 4))
+    {
+        dst[..src.len()].copy_from_slice(src);
+    }
+    for _ in 0..6 {
+        let start = Instant::now();
+        let words = engine.recognize(&frame, &Cancel::default()).unwrap();
+        println!("1920x1080 terminal: {:?}", start.elapsed());
+        assert!(
+            matches!(act(classify(&words, frame.width,frame.height)).task, Task::Terminal {command,..} if command=="git status")
+        );
+    }
+}

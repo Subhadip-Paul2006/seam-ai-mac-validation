@@ -201,9 +201,9 @@ impl Ocr {
                         };
                         let confidence = (api.TessResultIteratorConfidence)(it, WORD) / 100.0;
                         let x = map(x, pixels.width, frame.width);
-                        let y = map(y, pixels.height, frame.height);
+                        let y = map(y, pixels.height, pixels.source_height);
                         let w = map(r, pixels.width, frame.width).saturating_sub(x);
-                        let h = map(b, pixels.height, frame.height).saturating_sub(y);
+                        let h = map(b, pixels.height, pixels.source_height).saturating_sub(y);
                         if !text.is_empty() && w > 0 && h > 0 && confidence.is_finite() {
                             bytes += text.len();
                             if words.len() == MAX_WORDS || bytes > MAX_BYTES {
@@ -235,6 +235,7 @@ fn map(value: i32, from: u32, to: u32) -> u32 {
 }
 
 struct Pixels {
+    source_height: u32,
     data: Vec<u8>,
     width: u32,
     height: u32,
@@ -275,6 +276,22 @@ impl Pixels {
         if max - min < 20 {
             return Ok(None);
         }
+        // A maximized terminal can have hundreds of identical blank rows.
+        // Keep padding below the last change and preserve the original origin.
+        let mut visible_height = h;
+        if count > 420_000 {
+            let background = gray[gray.len() - 1];
+            let stride = w as usize;
+            for row in gray.rchunks_exact(stride) {
+                check(cancel)?;
+                if row.iter().any(|&p| p != background) {
+                    break;
+                }
+                visible_height -= 1;
+            }
+            visible_height = (visible_height + 24).min(h);
+            gray.truncate(visible_height as usize * stride);
+        }
         // Normalize a dark terminal to positive polarity. Pixel values never leave the worker.
         if total < 128 * count {
             for p in &mut gray {
@@ -283,6 +300,7 @@ impl Pixels {
         }
         // Upscale small text, bound large displays to ~8 MP, leave native sizes
         // elsewhere. Inverse transforms use the actual output size (incl. odd widths).
+        let h = visible_height;
         let (width, height, data) = if count <= 420_000 && w <= 4096 && h <= 4096 {
             let mut data = Vec::with_capacity(gray.len() * 4);
             for y in 0..h as usize {
@@ -321,6 +339,7 @@ impl Pixels {
             (w, h, gray)
         };
         Ok(Some(Self {
+            source_height: visible_height,
             data,
             width,
             height,

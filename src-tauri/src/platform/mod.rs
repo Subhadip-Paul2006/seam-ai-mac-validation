@@ -38,16 +38,16 @@ pub fn snapshot() -> Result<Source, CaptureError> {
         }
     }
 }
-pub fn capture(source: Source, cancel: &Cancel) -> Result<Frame, CaptureError> {
+pub fn capture(source: Source, cancel: &Cancel) -> Result<(Frame, Option<u64>), CaptureError> {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
-        apple_windows::capture(source, cancel)
+        apple_windows::capture(source, cancel).map(|frame| (frame, None))
     }
     #[cfg(target_os = "linux")]
     {
         match source {
-            Some(xid) => x11::capture(xid, cancel),
-            None => wayland::capture(cancel),
+            Some(xid) => x11::capture(xid, cancel).map(|frame| (frame, None)),
+            None => wayland::capture(cancel).map(|(frame, picker)| (frame, Some(picker))),
         }
     }
 }

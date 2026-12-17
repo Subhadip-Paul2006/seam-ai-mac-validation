@@ -15,10 +15,12 @@ type Task =
 	| { kind: "terminal"; command: string; explanation: string }
 	| { kind: "reply"; draft: string }
 	| { kind: "table"; cells: string[][]; warning: boolean }
+	| { kind: "text"; content: string; truncated: boolean }
 	| { kind: "unknown"; reason: string };
 type Review = { task: Task; evidence: string; score: number };
 type Times = {
 	capture: number;
+	picker: number | null;
 	ocr: number;
 	routing: number;
 	action: number;
@@ -59,6 +61,7 @@ const labels = {
 	reply: "Reply draft",
 	terminal: "Git correction",
 	table: "Table review",
+	text: "Detected text",
 	unknown: "No clear match",
 };
 const macCaptureProblem: Record<string, string> = {
@@ -160,6 +163,26 @@ function Result({
 					<p>{task.explanation} Seam never runs it.</p>
 				</>
 			);
+		case "text":
+			return (
+				<>
+					<textarea
+						aria-label="Review detected text"
+						spellCheck={false}
+						autoComplete="off"
+						autoCorrect="off"
+						disabled={disabled}
+						value={task.content}
+						maxLength={4096}
+						onChange={(e) =>
+							change({ ...task, content: e.currentTarget.value })
+						}
+					/>
+					{task.truncated && (
+						<p>Partial text shown. Choose a smaller source to read the rest.</p>
+					)}
+				</>
+			);
 		case "reply":
 			return (
 				<>
@@ -225,6 +248,7 @@ export function App() {
 	const [cfg, setCfg] = useState<Config>();
 	const [phase, setPhase] = useState<Phase>("idle");
 	const [review, setReview] = useState<Review>();
+	const [hasText, setHasText] = useState(false);
 	const [notice, setNotice] = useState("");
 	const [timing, setTiming] = useState<Times>();
 	const [busy, setBusy] = useState(false);
@@ -241,6 +265,7 @@ export function App() {
 		revision.current = 0;
 		setTiming(undefined);
 		setReview(undefined);
+		setHasText(false);
 		setDirty(false);
 		setNotice("");
 		setBusy(false);
@@ -265,11 +290,15 @@ export function App() {
 				reset();
 				setPhase("waiting");
 			}),
-			listen<[number, Review]>("review", ({ payload: [id, result] }) => {
-				if (id !== current.current || id <= cleared.current) return;
-				setReview(result);
-				setPhase("review");
-			}),
+			listen<[number, Review, boolean]>(
+				"review",
+				({ payload: [id, result, available] }) => {
+					if (id !== current.current || id <= cleared.current) return;
+					setReview(result);
+					setHasText(available);
+					setPhase("review");
+				},
+			),
 			listen<[number, unknown]>("fault", ({ payload: [id, reason] }) => {
 				if (id !== current.current || id <= cleared.current) return;
 				cleared.current = id;
@@ -328,6 +357,30 @@ export function App() {
 			cancelAnimationFrame(second);
 		};
 	}, [phase, kind, requestId]);
+	async function revealText() {
+		const id = current.current;
+		if (inFlight.current || !hasText || !timing) return;
+		inFlight.current = true;
+		setBusy(true);
+		const valid = () => current.current === id && id > cleared.current;
+		try {
+			const next = await invoke<Review | null>("reveal_text", { id });
+			if (!valid()) return;
+			if (!next) {
+				setNotice(problem.timeout);
+				return;
+			}
+			setHasText(false);
+			setReview(next);
+		} catch {
+			if (valid()) setNotice("Could not open the text. Try another capture.");
+		} finally {
+			if (valid()) {
+				setBusy(false);
+				inFlight.current = false;
+			}
+		}
+	}
 	function change(next: Task) {
 		if (!review || busy || next.kind === "terminal" || next.kind === "unknown")
 			return;
@@ -337,7 +390,11 @@ export function App() {
 		const id = current.current,
 			rev = ++revision.current;
 		const edit =
-			next.kind === "reply" ? next : { kind: "table", cells: next.cells };
+			next.kind === "text"
+				? { kind: "text", content: next.content }
+				: next.kind === "reply"
+					? next
+					: { kind: "table", cells: next.cells };
 		const valid = () =>
 			current.current === id &&
 			id > cleared.current &&
@@ -438,6 +495,15 @@ export function App() {
 							{review.score > 0 && ` · Match score ${review.score}/100`}
 						</div>
 						<Result task={review.task} change={change} disabled={busy} />
+						{kind === "unknown" && hasText && (
+							<button
+								type="button"
+								disabled={busy || !timing}
+								onClick={revealText}
+							>
+								Review detected text
+							</button>
+						)}
 						{canWrite && (
 							<small>
 								Confirm in the system dialog. Clipboard history or sync may
@@ -460,7 +526,7 @@ export function App() {
 									{waiting
 										? "Reading the chosen source locally. In Seam, Esc cancels."
 										: cfg?.portal
-											? "Choose one source in the system picker."
+											? "Choose a single window showing a Git typo and its error, a numeric table, or an email request."
 											: "Focus a Git error, a PDF table or an email, then press the shortcut to review a suggestion."}
 								</p>
 							</div>
@@ -516,9 +582,12 @@ export function App() {
 					<details>
 						<summary>Timing breakdown</summary>
 						<small>
-							Capture {timing.capture} · OCR {timing.ocr} · Routing{" "}
-							{timing.routing} · Action {timing.action} · Render {timing.render}{" "}
-							ms. Reader setup {cfg?.load_ms} ms separately.
+							Capture {timing.capture}
+							{timing.picker != null &&
+								` (includes ${timing.picker} ms in the system picker)`}{" "}
+							· OCR {timing.ocr} · Routing {timing.routing} · Action{" "}
+							{timing.action} · Render {timing.render} ms. Reader setup{" "}
+							{cfg?.load_ms} ms separately.
 						</small>
 					</details>
 				)}
@@ -560,7 +629,7 @@ export function App() {
 							disabled={cfg.readiness !== "ready"}
 							onClick={() => void invoke("manual")}
 						>
-							Choose source.
+							{kind === "unknown" ? "Choose another source" : "Choose source."}
 						</button>
 					) : null)}
 			</footer>

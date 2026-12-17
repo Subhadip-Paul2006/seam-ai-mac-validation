@@ -126,6 +126,7 @@ fn system_library() -> Result<Library, Error> {
         "/usr/lib/x86_64-linux-gnu/libtesseract.so.5",
         "/usr/lib/aarch64-linux-gnu/libtesseract.so.5",
         "/usr/lib64/libtesseract.so.5",
+        "/usr/lib64/libtesseract.so.5.5",
         "/usr/lib/libtesseract.so.5",
     ];
     for path in paths {

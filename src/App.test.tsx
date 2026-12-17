@@ -225,3 +225,59 @@ describe("Review panel", () => {
 		expect(screen.getByText("No request")).toBeTruthy();
 	});
 });
+
+it("lets the user retry an unmatched portal capture without exporting it", () => {
+	act(() => send("settings-updated", { ...config, portal: true }));
+	result(1, { kind: "unknown", reason: "Zoom in on the text." });
+	expect(screen.getByText("Zoom in on the text.")).toBeTruthy();
+	expect(screen.queryByRole("button", { name: /Copy/ })).toBeNull();
+	fireEvent.click(
+		screen.getByRole("button", { name: "Choose another source" }),
+	);
+	expect(calls).toHaveBeenCalledWith("manual");
+});
+
+it("reveals unmatched text only on request and submits edits before confirmation", async () => {
+	act(() => {
+		send("waiting", [1, false]);
+		send("review", [
+			1,
+			{
+				task: { kind: "unknown", reason: "Try one window." },
+				score: 0,
+				evidence: "Text detected",
+			},
+			true,
+		]);
+	});
+	await screen.findByText("84 ms");
+	expect(screen.queryByRole("textbox")).toBeNull();
+	expect(calls).not.toHaveBeenCalledWith("reveal_text", { id: 1 });
+	calls.mockResolvedValueOnce({
+		task: { kind: "text", content: "First line", truncated: true },
+		score: 0,
+		evidence: "Local OCR",
+	});
+	fireEvent.click(screen.getByRole("button", { name: "Review detected text" }));
+	const box = await screen.findByRole("textbox");
+	expect(screen.getByText(/Partial text/)).toBeTruthy();
+	expect(calls).toHaveBeenCalledWith("reveal_text", { id: 1 });
+	fireEvent.change(box, { target: { value: "Edited" } });
+	await waitFor(() =>
+		expect((screen.getByText("Copy…") as HTMLButtonElement).disabled).toBe(
+			false,
+		),
+	);
+	expect(calls).toHaveBeenCalledWith("revise", {
+		id: 1,
+		revision: 1,
+		edit: { kind: "text", content: "Edited" },
+	});
+	fireEvent.click(screen.getByText("Copy…"));
+	await screen.findByText(/Copied/);
+	expect(calls).toHaveBeenCalledWith("confirm", {
+		id: 1,
+		revision: 1,
+		save: false,
+	});
+});

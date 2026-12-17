@@ -330,3 +330,127 @@ fn export_is_bound_to_destination_and_latest_table() {
     })
     .unwrap();
 }
+
+#[test]
+fn unmatched_sources_explain_what_to_retry_without_echoing_text() {
+    let mut words = lines(&["Private sample text"]);
+    for (input, expected) in [
+        (&[][..], "No text detected"),
+        (&words[..], "Text detected, no supported task found"),
+    ] {
+        let review = act(classify(input, 1200, 1000));
+        assert_eq!(review.evidence, expected);
+        assert!(matches!(review.task, Task::Unknown { reason } if !reason.contains("Private")));
+        assert_eq!(review.score, 0);
+    }
+    words[0].confidence = 0.2;
+    assert_eq!(
+        act(classify(&words, 1200, 1000)).evidence,
+        "Text was difficult to read"
+    );
+}
+
+#[test]
+fn text_preview_requires_active_unmatched_capture_and_explicit_review() {
+    let mut session = Session::default();
+    let now = Instant::now();
+    let words = lines(&["Notes from today", "Second line"]);
+    let start = |s: &mut Session| {
+        let id = s.begin(now).id;
+        let review = act(classify(&words, 1200, 1000));
+        assert_eq!(
+            s.finish_capture(id, now, review, Times::default(), &words),
+            Some(true)
+        );
+        assert!(s.reveal_text(id, now).is_none());
+        s.presented(id, now).unwrap();
+        assert!(s.prepare(id, now, 0, Target::Clipboard).is_err());
+        id
+    };
+    let old = start(&mut session);
+    let id = start(&mut session);
+    assert!(session.reveal_text(old, now).is_none());
+    let review = session.reveal_text(id, now).unwrap();
+    assert!(
+        matches!(review.task,Task::Text{content,truncated:false} if content=="Notes from today\nSecond line")
+    );
+    assert!(session.reveal_text(id, now).is_none());
+    session
+        .edit(
+            id,
+            now,
+            1,
+            Edit::Text {
+                content: "Only this".into(),
+            },
+        )
+        .unwrap();
+    assert!(session.prepare(id, now, 0, Target::Clipboard).is_err());
+    let ticket = session.prepare(id, now, 1, Target::Clipboard).unwrap();
+    assert_eq!(ticket.payload(), "Only this");
+    assert_eq!(
+        session.complete(ticket, now, false, |_, _| panic!()),
+        Err(Rejection::Cancelled)
+    );
+    let id = start(&mut session);
+    session.clear();
+    assert!(session.reveal_text(id, now).is_none());
+}
+
+#[test]
+fn table_ignores_oversized_sidebar_thumbnail_overlapping_header() {
+    let mut words = vec![Word {
+        text: "EE".into(),
+        x: 30,
+        y: 66,
+        w: 100,
+        h: 84,
+        confidence: 0.3,
+    }];
+    for (i, row) in [["Code", "Amount"], ["0042", "19.50"], ["0038", "-12.75"]]
+        .iter()
+        .enumerate()
+    {
+        for (j, value) in row.iter().enumerate() {
+            words.push(Word {
+                text: value.to_string(),
+                x: 370 + j as u32 * 260,
+                y: 116 + i as u32 * 78,
+                w: 85,
+                h: 26,
+                confidence: 0.96,
+            });
+        }
+    }
+    assert!(
+        matches!(act(classify(&words,1200,800)).task,Task::Table{cells,..} if tsv(&cells)=="Code\tAmount\n0042\t19.50\n0038\t-12.75")
+    );
+}
+
+#[test]
+fn preview_caps_utf8_on_word_boundaries_and_rejects_unsafe_text() {
+    let mut s = Session::default();
+    let now = Instant::now();
+    let token = "é".repeat(100);
+    let words = lines(&[token.as_str(); 23]);
+    let id = s.begin(now).id;
+    let review = act(classify(&words, 2000, 1000));
+    assert_eq!(
+        s.finish_capture(id, now, review, Times::default(), &words),
+        Some(true)
+    );
+    s.presented(id, now);
+    let Task::Text { content, truncated } = s.reveal_text(id, now).unwrap().task else {
+        panic!()
+    };
+    assert!(truncated);
+    assert_eq!(content, vec![token; 20].join("\n"));
+    for words in [lines(&["hidden\u{202E}text"]), vec![]] {
+        let id = s.begin(now).id;
+        let review = act(classify(&words, 1200, 1000));
+        assert_eq!(
+            s.finish_capture(id, now, review, Times::default(), &words),
+            Some(false)
+        );
+    }
+}
