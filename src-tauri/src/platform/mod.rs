@@ -57,7 +57,7 @@ pub fn bind_portal(app: &tauri::AppHandle) {
     let trigger = app.clone();
     let status = app.clone();
     let session = wayland::shortcuts(
-        move || super::begin(&trigger, false),
+        move || super::begin(&trigger),
         move |message| {
             let e = status.state::<super::Shared>();
             let mut cfg = e.settings.lock().unwrap();
