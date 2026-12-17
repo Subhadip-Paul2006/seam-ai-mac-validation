@@ -7,13 +7,13 @@ Built for **PS4: A private AI helper that sees your screen**. [Start with the se
 | Try it | What to verify |
 | --- | --- |
 | Git correction | Show a typo alongside its matching diagnostic in Notepad or Terminal. Verify the suggestion; don't execute it. |
-| PDF to spreadsheet | Use the synthetic [3-row](fixtures/demo/seam-3-rows.pdf) and [10-row](fixtures/demo/seam-10-rows.pdf) PDFs. In the scratch workbook verify names, leading zeros, blanks and negative amounts. |
+| PDF to spreadsheet | Use the synthetic [3-row roster](fixtures/demo/roster-3.pdf) and [10-row roster](fixtures/demo/roster-10.pdf) PDFs. In the scratch workbook verify names, leading zeros, blanks and negative amounts. |
 | Fill a local contact form | Capture [synthetic contact data](fixtures/contact-form-demo.html), then approve filling Seam's scratch form. The draft preview stays unsent. |
 | Draft a reply | Open the synthetic [email fixture](fixtures/ocr/email.eml). Check the reply before copying. Nothing is sent. |
 
 ## What was verified
 
-- Earlier **Windows x64** builds were tested in Notepad and pasted a synthetic PDF table into desktop Excel. These are prior-build results, not automatically evidence for this checkout or every terminal.
+- On a **Windows x64** review build, the roster fixtures produced the correct 4 x 3 and 11 x 3 previews (including headers), and the 10-row table pasted into desktop Excel with names, leading zeros, blanks, negative values and grouped amounts intact. Preview times were about 2.07 s and 2.01 s, above the 1.5 s target. This was a prior build, not acceptance of the exact integrated revision or every terminal.
 - Earlier **macOS arm64** live PDF preview succeeded. Recent rebuilt apps encountered screen permission denial; full Mac demo acceptance and Intel Mac remain unverified.
 - **Linux X11/Wayland** source support is not proof of a physical desktop pass.
 
