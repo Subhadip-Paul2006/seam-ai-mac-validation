@@ -2,8 +2,11 @@
 
 **A private, 100% local screen helper for PS4 — review a Git correction, recover a visible table, or draft a reply without opening a browser.** Seam reads a single source you choose. Local Tesseract 5 OCR and a small deterministic classifier return one editable result or an explicit “No clear match.” When no task matches, choose **Review detected text** to inspect and edit ordinary text. Seam never runs the suggested command or sends mail, and nothing is sent over the network.
 
-> [!NOTE]
-> Built for **PS4: A private AI helper that sees your screen**. This is a **review branch**: the live three-app demo, the strict 1,500 ms target, and independent network/retention audits should be recorded on the packaged release build. Start with the [Setup Guide (`SETUP.md`)](SETUP.md), [progress](docs/progress.md), [acceptance matrix](docs/acceptance-matrix.md), [the operator guide](docs/demo.md), and [the evidence procedure](docs/verification.md).
+Built for **PS4: A private AI helper that sees your screen**. This is a **review branch**: the live three-app demo, the strict 1,500 ms target, and independent network/retention audits should be recorded on the packaged release build. Start with the [Setup Guide (`SETUP.md`)](SETUP.md), [progress](docs/progress.md), [acceptance matrix](docs/acceptance-matrix.md), [the operator guide](docs/demo.md), and [the evidence procedure](docs/verification.md).
+
+> [!CAUTION]
+> **REQUIRED SECURITY & SYSTEM ACCESS NOTICE — READ BEFORE TESTING:**
+> Because this is an **unsigned local review build** that captures your screen and registers global hotkeys, your operating system's built-in protections will block it by default. **To test Seam, you must bypass/override local OS security gates (e.g., macOS Gatekeeper / `xattr -cr`, Windows SmartScreen, and unsigned-app warnings) and grant the application full required system permissions (Screen Recording / screen sharing access) on your computer.** If any of these OS safety restrictions remain enabled or access is withheld, window capture will be denied and the app will **not** work. Only test this build in a disposable or controlled environment without sensitive personal data.
 
 ## Quick Links to Setup (`SETUP.md`)
 
