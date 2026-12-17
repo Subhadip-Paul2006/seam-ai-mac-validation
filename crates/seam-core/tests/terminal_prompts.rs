@@ -79,6 +79,26 @@ fn windows_powershell_drive_prompts() {
 }
 
 #[test]
+fn ocr_powershell_marker_casing_preserves_pairing_and_fresh_prompt() {
+    for marker in ["Ps", "ps", "pS"] {
+        let command = format!(r"{marker} D:\Synthetic> git statsu");
+        let prompt = format!(r"{marker} D:\Synthetic>");
+        assert!(
+            matches!(route(&["$ git remote -v", "origin example.invalid (fetch)", &command, "git: 'statsu' is not a git command. See 'git --help'.", &prompt]), Task::Terminal { command, .. } if command == "git status")
+        );
+        assert!(matches!(
+            route(&[&command, "git: 'remtoe' is not a git command.", &prompt]),
+            Task::Unknown { .. }
+        ));
+        let later = format!(r"{marker} D:\Synthetic> git remote -v");
+        assert!(matches!(
+            route(&[&command, "git: 'statsu' is not a git command.", &later]),
+            Task::Unknown { .. }
+        ));
+    }
+}
+
+#[test]
 fn separated_shell_markers() {
     for prompt in [SPLIT, "sam@desk $ git versoin"] {
         assert!(matches!(

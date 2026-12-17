@@ -15,7 +15,7 @@ macro_rules! pattern {
 // paths and a separated user@host marker can contain whitespace after OCR.
 pattern!(
     PROMPT,
-    r#"^(?:PS[ \t]+[A-Za-z]:\\[^[:cntrl:]"*/:<>?|\x60;&]{0,80}>|[A-Za-z0-9_.-]{1,40}@[A-Za-z0-9_.-]{1,40}[ \t]+[$%]|[^\s;&|<>]{0,80}[$%>#])[ \t]*"#
+    r#"^(?:(?i:PS)[ \t]+[A-Za-z]:\\[^[:cntrl:]"*/:<>?|\x60;&]{0,80}>|[A-Za-z0-9_.-]{1,40}@[A-Za-z0-9_.-]{1,40}[ \t]+[$%]|[^\s;&|<>]{0,80}[$%>#])[ \t]*"#
 );
 pattern!(COMMAND, r"^git\s+([a-z]{2,16})$");
 
