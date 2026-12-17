@@ -92,6 +92,13 @@ unsafe extern "C" fn cancelled(context: Handle, _: i32) -> bool {
     context.is_null() || unsafe { &*context.cast::<Cancel>() }.is_cancelled()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Polarity {
+    Auto,
+    Preserve,
+    Invert,
+}
+
 impl Ocr {
     pub fn load(data_dir: &Path) -> Result<Self, Error> {
         let start = Instant::now();
@@ -132,8 +139,17 @@ impl Ocr {
     }
 
     pub fn recognize(&mut self, frame: &Frame, cancel: &Cancel) -> Result<Vec<Word>, Error> {
+        self.recognize_with(frame, cancel, Polarity::Auto)
+    }
+
+    pub fn recognize_with(
+        &mut self,
+        frame: &Frame,
+        cancel: &Cancel,
+        polarity: Polarity,
+    ) -> Result<Vec<Word>, Error> {
         check(cancel)?;
-        let Some(pixels) = Pixels::new(frame, cancel)? else {
+        let Some(pixels) = Pixels::new(frame, cancel, polarity)? else {
             return Ok(Vec::new());
         };
         check(cancel)?;
@@ -242,7 +258,7 @@ struct Pixels {
 }
 
 impl Pixels {
-    fn new(frame: &Frame, cancel: &Cancel) -> Result<Option<Self>, Error> {
+    fn new(frame: &Frame, cancel: &Cancel, polarity: Polarity) -> Result<Option<Self>, Error> {
         let Frame {
             width: w,
             height: h,
@@ -293,7 +309,12 @@ impl Pixels {
             gray.truncate(visible_height as usize * stride);
         }
         // Normalize a dark terminal to positive polarity. Pixel values never leave the worker.
-        if total < 128 * count {
+        let should_invert = match polarity {
+            Polarity::Auto => total < 128 * count,
+            Polarity::Preserve => false,
+            Polarity::Invert => true,
+        };
+        if should_invert {
             for p in &mut gray {
                 *p = 255 - *p;
             }
@@ -347,6 +368,35 @@ impl Pixels {
     }
 }
 
+/// Returns `Some(fallback_polarity)` when a frame has both substantial dark and
+/// bright regions (e.g., a light document inside dark-mode window chrome).
+pub fn fallback_polarity(frame: &Frame) -> Option<Polarity> {
+    let count = u64::from(frame.width) * u64::from(frame.height);
+    if count == 0 || frame.rgba.len() != count as usize * 4 {
+        return None;
+    }
+    let (mut total, mut dark, mut bright) = (0u64, 0u64, 0u64);
+    for p in frame.rgba.chunks_exact(4) {
+        let luma = (77 * p[0] as u32 + 150 * p[1] as u32 + 29 * p[2] as u32) >> 8;
+        let value = 255 - (255 - luma) * p[3] as u32 / 255;
+        total += value as u64;
+        if value <= 80 {
+            dark += 1;
+        } else if value >= 200 {
+            bright += 1;
+        }
+    }
+    if dark * 12 >= count && bright * 12 >= count {
+        Some(if total < 128 * count {
+            Polarity::Preserve
+        } else {
+            Polarity::Invert
+        })
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -358,12 +408,16 @@ mod tests {
             height: 36,
             rgba: vec![0; 60 * 36 * 4],
         };
-        assert!(Pixels::new(&img, &cancel).unwrap().is_none());
+        assert!(Pixels::new(&img, &cancel, Polarity::Auto)
+            .unwrap()
+            .is_none());
         img.rgba.fill(255);
         img.rgba[0] = 244;
-        assert!(Pixels::new(&img, &cancel).unwrap().is_none());
+        assert!(Pixels::new(&img, &cancel, Polarity::Auto)
+            .unwrap()
+            .is_none());
         img.rgba[0..3].fill(0);
-        let plane = Pixels::new(&img, &cancel).unwrap().unwrap();
+        let plane = Pixels::new(&img, &cancel, Polarity::Auto).unwrap().unwrap();
         assert_eq!(
             (plane.width, plane.height, plane.data.len()),
             (120, 72, 120 * 72)
@@ -373,7 +427,7 @@ mod tests {
         assert_eq!(map(1_000, plane.height, img.height), 36);
         img.rgba.pop();
         assert!(matches!(
-            Pixels::new(&img, &cancel),
+            Pixels::new(&img, &cancel, Polarity::Auto),
             Err(Error::InvalidFrame)
         ));
     }
@@ -386,13 +440,44 @@ mod tests {
             rgba: vec![],
         };
         assert!(matches!(
-            Pixels::new(&img, &cancel),
+            Pixels::new(&img, &cancel, Polarity::Auto),
             Err(Error::InvalidFrame)
         ));
         img.width = 10;
         img.height = 10;
         img.rgba.resize(400, 255);
         cancel.cancel();
-        assert!(matches!(Pixels::new(&img, &cancel), Err(Error::Cancelled)));
+        assert!(matches!(
+            Pixels::new(&img, &cancel, Polarity::Auto),
+            Err(Error::Cancelled)
+        ));
+    }
+    #[test]
+    fn mixed_polarity_frames_offer_opposite_polarity_fallback() {
+        // 80% dark chrome + 20% white paper -> Auto inverts, fallback preserves.
+        let mut rgba = vec![30; 100 * 4];
+        for p in rgba.chunks_exact_mut(4) {
+            p[3] = 255;
+        }
+        for p in rgba[80 * 4..].chunks_exact_mut(4) {
+            p[0] = 250;
+            p[1] = 250;
+            p[2] = 250;
+        }
+        let mixed = Frame::new(10, 10, rgba).unwrap();
+        assert_eq!(fallback_polarity(&mixed), Some(Polarity::Preserve));
+
+        // Uniform dark terminal (95% dark, 5% bright text) -> no fallback needed.
+        let mut term = vec![20; 100 * 4];
+        for p in term.chunks_exact_mut(4) {
+            p[3] = 255;
+        }
+        for p in term[95 * 4..].chunks_exact_mut(4) {
+            p[0] = 240;
+            p[1] = 240;
+            p[2] = 240;
+        }
+        let dark_term = Frame::new(10, 10, term).unwrap();
+        assert_eq!(fallback_polarity(&dark_term), None);
     }
 }

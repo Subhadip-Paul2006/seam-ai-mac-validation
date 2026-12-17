@@ -281,3 +281,37 @@ it("reveals unmatched text only on request and submits edits before confirmation
 		save: false,
 	});
 });
+
+// Contact capture requires explicit apply; the scratch view never invokes external writes.
+it("applies contact data only on approval and resets on the next capture", async () => {
+	const form = {
+		kind: "contact_form",
+		full_name: "Alex Demo",
+		email: "alex@example.com",
+		topic: "Account Support",
+	};
+	result(1, form);
+	await screen.findByRole("heading", { name: "Contact form review" });
+	const name = screen.getByRole<HTMLInputElement>("textbox", {
+		name: "Full name",
+	});
+	expect(name.value).toBe("");
+	expect(screen.queryByText("Unsent email draft preview")).toBeNull();
+	fireEvent.change(name, { target: { value: "Existing Name" } });
+	fireEvent.click(screen.getByRole("button", { name: "Apply to local form" }));
+	expect(name.value).toBe("Existing Name");
+	expect(
+		screen.getByRole<HTMLInputElement>("textbox", { name: "Email" }).value,
+	).toBe("alex@example.com");
+	expect(screen.getByText("Unsent email draft preview")).toBeTruthy();
+	expect(
+		calls.mock.calls.some(([event]) =>
+			["confirm", "revise", "send"].includes(event),
+		),
+	).toBe(false);
+	result(2, form);
+	expect(
+		screen.getByRole<HTMLInputElement>("textbox", { name: "Full name" }).value,
+	).toBe("");
+	expect(screen.queryByText("Unsent email draft preview")).toBeNull();
+});

@@ -1,0 +1,5 @@
+PS C:\Synthetic\Git-Example> git lgo --oneline -5
+git: 'lgo' is not a git command. See 'git --help'.
+
+The most similar command is
+	log

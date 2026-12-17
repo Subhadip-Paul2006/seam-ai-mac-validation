@@ -184,21 +184,45 @@ fn begin(app: &AppHandle) {
             let capture = job.elapsed();
             let (width, height) = (frame.width, frame.height);
             let mut reader = engine.ocr.lock().map_err(|_| Fault::Model)?;
+            let ocr_ref = reader.as_mut().ok_or(Fault::Model)?;
             if job.cancel.is_cancelled() {
                 return Err(Fault::Cancelled);
             }
-            let words = reader
-                .as_mut()
-                .ok_or(Fault::Model)?
+            let mut words = ocr_ref
                 .recognize(&frame, &job.cancel)
-                .map_err(|_| Fault::Model)?;
+                .map_err(|e| match e {
+                    OcrError::Cancelled => Fault::Cancelled,
+                    _ => Fault::Model,
+                })?;
+            let mut ocr = job.elapsed();
+            if job.cancel.is_cancelled() {
+                return Err(Fault::Cancelled);
+            }
+            let mut route = tasks::classify(&words, width, height);
+            // Retry the alternate OCR polarity only on Windows when no task matched.
+            // Retain the same OCR words as the chosen route for opt-in text review.
+            if cfg!(target_os = "windows") && route.is_unknown() {
+                if let Some(alt) = seam_ocr::fallback_polarity(&frame) {
+                    let alt_words =
+                        ocr_ref
+                            .recognize_with(&frame, &job.cancel, alt)
+                            .map_err(|e| match e {
+                                OcrError::Cancelled => Fault::Cancelled,
+                                _ => Fault::Model,
+                            })?;
+                    ocr = job.elapsed();
+                    if job.cancel.is_cancelled() {
+                        return Err(Fault::Cancelled);
+                    }
+                    let alt_route = tasks::classify(&alt_words, width, height);
+                    if !alt_route.is_unknown() {
+                        route = alt_route;
+                        words = alt_words;
+                    }
+                }
+            }
             drop(frame);
             drop(reader);
-            let ocr = job.elapsed();
-            if job.cancel.is_cancelled() {
-                return Err(Fault::Cancelled);
-            }
-            let route = tasks::classify(&words, width, height);
             let routing = job.elapsed();
             let result = tasks::act(route);
             let times = Times {

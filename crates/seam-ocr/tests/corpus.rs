@@ -199,3 +199,20 @@ fn large_terminal_window() {
         );
     }
 }
+
+#[test]
+#[ignore = "Requires trusted local Tesseract; synthetic image only"]
+fn windows_contact_form() {
+    let mut engine = Ocr::load(Path::new(ASSETS)).expect("Configure local OCR first");
+    let input = fixture("contact-form-windows", 1);
+    let words = engine.recognize(&input, &Cancel::default()).unwrap();
+    let task = act(classify(&words, input.width, input.height)).task;
+    assert_eq!(
+        task,
+        Task::ContactForm {
+            full_name: "Alex Demo".into(),
+            email: "alex@example.com".into(),
+            topic: "Account Support".into(),
+        }
+    );
+}

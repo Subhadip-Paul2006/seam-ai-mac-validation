@@ -101,6 +101,11 @@ pub struct Word {
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Task {
+    ContactForm {
+        full_name: String,
+        email: String,
+        topic: String,
+    },
     Terminal {
         command: String,
         explanation: String,

@@ -1,0 +1,5 @@
+PS C:\Synthetic\Git-Example> git remtoe -v
+git: 'remtoe' is not a git command. See 'git --help'.
+
+The most similar command is
+	remote

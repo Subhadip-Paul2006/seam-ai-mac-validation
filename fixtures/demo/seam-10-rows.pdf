@@ -1,0 +1,65 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+5 0 obj
+<< /Length 1305 >>
+stream
+0.08 0.12 0.16 rg
+BT /F1 24 Tf 56 740 Td (SEAM demo - 10 records) Tj ET
+BT /F1 17 Tf 58 682 Td (Name) Tj ET
+BT /F1 17 Tf 273 682 Td (Code) Tj ET
+BT /F1 17 Tf 433 682 Td (Amount) Tj ET
+BT /F1 16 Tf 58 637 Td (Anika Roy) Tj ET
+BT /F1 16 Tf 273 637 Td (0025) Tj ET
+BT /F1 16 Tf 433 637 Td (42.15) Tj ET
+BT /F1 16 Tf 58 592 Td (Deb Sen) Tj ET
+BT /F1 16 Tf 273 592 Td (0098) Tj ET
+BT /F1 16 Tf 58 547 Td (Riya Das) Tj ET
+BT /F1 16 Tf 273 547 Td (0022) Tj ET
+BT /F1 16 Tf 433 547 Td (-16.20) Tj ET
+BT /F1 16 Tf 58 502 Td (Arun Dey) Tj ET
+BT /F1 16 Tf 273 502 Td (0104) Tj ET
+BT /F1 16 Tf 433 502 Td (1,230.50) Tj ET
+BT /F1 16 Tf 58 457 Td (Maya Pal) Tj ET
+BT /F1 16 Tf 273 457 Td (0007) Tj ET
+BT /F1 16 Tf 433 457 Td (89.00) Tj ET
+BT /F1 16 Tf 58 412 Td (Nila Ray) Tj ET
+BT /F1 16 Tf 273 412 Td (0112) Tj ET
+BT /F1 16 Tf 433 412 Td (305.25) Tj ET
+BT /F1 16 Tf 58 367 Td (Rohit Bose) Tj ET
+BT /F1 16 Tf 273 367 Td (0201) Tj ET
+BT /F1 16 Tf 433 367 Td (0.00) Tj ET
+BT /F1 16 Tf 58 322 Td (Ira Ghosh) Tj ET
+BT /F1 16 Tf 273 322 Td (0044) Tj ET
+BT /F1 16 Tf 433 322 Td (-7.50) Tj ET
+BT /F1 16 Tf 58 277 Td (Dev Saha) Tj ET
+BT /F1 16 Tf 273 277 Td (0320) Tj ET
+BT /F1 16 Tf 433 277 Td (510.75) Tj ET
+BT /F1 16 Tf 58 232 Td (Tara Basu) Tj ET
+BT /F1 16 Tf 273 232 Td (0091) Tj ET
+BT /F1 16 Tf 433 232 Td (64.10) Tj ET
+endstream
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000000311 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+1667
+%%EOF

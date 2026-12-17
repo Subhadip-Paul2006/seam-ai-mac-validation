@@ -131,7 +131,7 @@ fn quoted_or_embedded_prompt_still_abstains() {
 }
 
 #[test]
-fn authority_remains_a_matching_diagnostic_and_one_safe_git_subcommand() {
+fn authority_remains_a_matching_diagnostic_and_safe_git_arguments() {
     for rows in [
         vec![PS, "git: 'statsu' is not a git command."],
         vec![PS, "fatal: not a git repository."],
@@ -139,15 +139,12 @@ fn authority_remains_a_matching_diagnostic_and_one_safe_git_subcommand() {
             r"PS C:\work> git branch",
             "git: 'branch' is not a git command.",
         ],
-        vec![r"PS C:\work> git brahch --all", ERROR],
         vec![r"PS C:\work> git brahch && echo done", ERROR],
         vec![r"PS C:\work> git brahch; echo done", ERROR],
         vec![r"PS C:\work> git brahch | echo done", ERROR],
         vec![r"PS C:\work> git brahch > results.txt", ERROR],
         vec![r"PS C:\work> git brahch < results.txt", ERROR],
         vec![r"PS C:\work> $ git brahch", ERROR],
-        vec![r"PS C:\work> git pus", "git: 'pus' is not a git command."],
-        vec!["sam@desk % git versoin --help", VERSION_ERROR],
         vec!["sam@desk % git versoin ; echo done", VERSION_ERROR],
         vec!["sam@desk % git versoin # comment", VERSION_ERROR],
         vec!["sam@desk % git versoin >/dev/null", VERSION_ERROR],
@@ -157,6 +154,18 @@ fn authority_remains_a_matching_diagnostic_and_one_safe_git_subcommand() {
             "unexpected route on {rows:?}"
         );
     }
+    assert!(matches!(
+        route(&[r"PS C:\work> git pus", "git: 'pus' is not a git command."]),
+        Task::Terminal { command, .. } if command == "git push"
+    ));
+    assert!(matches!(
+        route(&[r"PS C:\work> git brahch --delete", ERROR]),
+        Task::Terminal { command, .. } if command == "git branch --delete"
+    ));
+    assert!(matches!(
+        route(&["sam@desk % git versoin --help", VERSION_ERROR]),
+        Task::Terminal { command, .. } if command == "git version --help"
+    ));
 }
 
 #[test]
@@ -310,23 +319,24 @@ fn acceptance_git_command_family_matrix() {
         ("statsu", Some("git status")),
         ("lgo", Some("git log")),
         ("dif", Some("git diff")),
-        ("dffi", None), // Two edits: outside the documented matcher.
+        ("dffi", None), // Two edits without a Git hint: outside the 1-edit matcher.
         ("shwo", Some("git show")),
         ("brahch", Some("git branch")),
         ("remtoe", Some("git remote")),
-        ("ftech", None),
-        ("plul", None),
-        ("psuh", None),
-        ("ad", None),
-        ("comimt", None),
-        ("swtich", None),
-        ("chekcout", None),
-        ("megre", None),
-        ("reabse", None),
-        ("stahs", None),
-        ("tga", None),
-        ("reste", None),
-        ("claen", None),
+        ("ftech", Some("git fetch")),
+        ("plul", Some("git pull")),
+        ("psuh", Some("git push")),
+        ("addd", Some("git add")),
+        ("ad", None), // Ambiguous 1-edit tie between `add` and `am` without a Git hint.
+        ("comimt", Some("git commit")),
+        ("swtich", Some("git switch")),
+        ("chekcout", Some("git checkout")),
+        ("megre", Some("git merge")),
+        ("reabse", Some("git rebase")),
+        ("stahs", Some("git stash")),
+        ("tga", Some("git tag")),
+        ("reste", Some("git reset")),
+        ("claen", Some("git clean")),
     ] {
         let prompt = format!(r"PS D:\Synthetic> git {typo}");
         let diagnostic = format!("git: '{typo}' is not a git command. See 'git --help'.");
@@ -382,4 +392,135 @@ fn ocr_arrow_requires_matching_empty_branch_prompt() {
     ] {
         assert!(matches!(route(&lines), Task::Unknown { .. }));
     }
+}
+
+#[test]
+fn remote_typo_keeps_only_explicitly_safe_verbose_flags() {
+    for marker in ["$", r"PS D:\Synthetic>", r"Ps D:\Demo Folder>"] {
+        for (typo, arg) in [("remtoe", "-v"), ("remoet", "--verbose"), ("remot", "-v")] {
+            let prompt = format!("{marker} git {typo} {arg}");
+            let diagnostic = format!("git: '{typo}' is not a git command. See 'git --help'.");
+            assert!(
+                matches!(
+                    route(&[&prompt, &diagnostic, marker]),
+                    Task::Terminal { command, .. } if command == format!("git remote {arg}")
+                ),
+                "{prompt}"
+            );
+        }
+    }
+}
+
+#[test]
+fn remote_typo_never_preserves_shell_syntax_or_invalid_pairs() {
+    for cmd in [
+        "$ git remtoe -v ; echo test",
+        "$ git remtoe -v > output.txt",
+        "$ git remtoe -v | echo test",
+        "$ git remote -v",
+    ] {
+        let bad = cmd.split_whitespace().nth(2).unwrap();
+        let diagnostic = format!("git: '{bad}' is not a git command.");
+        assert!(
+            matches!(route(&[cmd, &diagnostic]), Task::Unknown { .. }),
+            "{cmd}"
+        );
+    }
+    assert!(matches!(
+        route(&["$ git remtoe -v", "git: 'statsu' is not a git command."]),
+        Task::Unknown { .. }
+    ));
+    assert!(matches!(
+        route(&[
+            "$ git remtoe -v",
+            "git: 'remtoe' is not a git command.",
+            "$ git status"
+        ]),
+        Task::Unknown { .. }
+    ));
+}
+
+#[test]
+fn all_git_command_families_suggest_fixes_while_unsafe_inputs_abstain() {
+    for (bad, args, expected) in [
+        ("statsu", "--short --branch", "git status --short --branch"),
+        (
+            "lgo",
+            "--oneline --graph -5",
+            "git log --oneline --graph -5",
+        ),
+        ("dif", "--cached --stat", "git diff --cached --stat"),
+        ("shwo", "HEAD --stat", "git show HEAD --stat"),
+        ("brahch", "--all --verbose", "git branch --all --verbose"),
+        ("remtoe", "--verbose", "git remote --verbose"),
+        ("tga", "v1.0.0", "git tag v1.0.0"),
+        ("stahs", "pop", "git stash pop"),
+        ("worktre", "remove scratch", "git worktree remove scratch"),
+        ("blmae", "--help", "git blame --help"),
+        ("psuh", "--force", "git push --force"),
+        ("plul", "origin main", "git pull origin main"),
+        ("comimt", "-m \"fix bug\"", "git commit -m \"fix bug\""),
+        ("resete", "--hard HEAD~1", "git reset --hard HEAD~1"),
+        ("chery-pick", "HEAD", "git cherry-pick HEAD"),
+        ("chekcout", "-b feature", "git checkout -b feature"),
+        ("swtich", "main", "git switch main"),
+        (
+            "clnoe",
+            "https://example.invalid/repo.git",
+            "git clone https://example.invalid/repo.git",
+        ),
+        ("diagnsoe", "--all", "git diagnose --all"),
+        ("workt ree", "list", ""),
+    ] {
+        let prompt = format!(r"PS D:\Synthetic> git {bad} {args}");
+        let diagnostic = format!("git: '{bad}' is not a git command.");
+        let actual = route(&[&prompt, &diagnostic, r"PS D:\Synthetic>"]);
+        assert!(
+            if expected.is_empty() {
+                matches!(actual, Task::Unknown { .. })
+            } else {
+                matches!(actual, Task::Terminal { command, .. } if command == expected)
+            },
+            "{prompt}"
+        );
+    }
+
+    for (bad, args) in [
+        ("lgo", "--oneline | echo text"),
+        ("lgo", "--oneline && whoami"),
+        ("psuh", "origin main; calc"),
+        ("comimt", "-m $(whoami)"),
+        ("statsu", "--token secret123"),
+        ("psuh", "--password=abc"),
+        ("cher ry-pick", "HEAD"),
+    ] {
+        let prompt = format!("$ git {bad} {args}");
+        let diagnostic = format!("git: '{bad}' is not a git command.");
+        assert!(
+            matches!(route(&[&prompt, &diagnostic]), Task::Unknown { .. }),
+            "{prompt}"
+        );
+    }
+}
+
+#[test]
+fn cmd_drive_prompts_git_exe_and_similar_command_hint() {
+    assert!(matches!(
+        route(&[
+            r"D:\Demo Workspace> git.exe psuh origin main",
+            "git: 'psuh' is not a git command. See 'git --help'.",
+            r"D:\Demo Workspace>",
+        ]),
+        Task::Terminal { command, .. } if command == "git push origin main"
+    ));
+    assert!(matches!(
+        route(&[
+            r"PS D:\Synthetic> git sttaus",
+            "git: 'sttaus' is not a git command. See 'git --help'.",
+            "The most similar command is",
+            "status",
+            r"PS D:\Synthetic>",
+        ]),
+        Task::Terminal { command, .. } if command == "git status"
+    ));
 }

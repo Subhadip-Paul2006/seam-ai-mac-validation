@@ -2,20 +2,113 @@
 use super::{Review, Task, Word};
 use regex::Regex;
 use std::sync::LazyLock;
-const GIT: &[&str] = &[
-    "status", "branch", "log", "diff", "show", "remote", "version", "help", "reflog", "shortlog",
+const KNOWN_GIT: &[&str] = &[
+    "add",
+    "am",
+    "annotate",
+    "apply",
+    "archive",
+    "bisect",
+    "blame",
+    "branch",
+    "bugreport",
+    "bundle",
+    "cat-file",
+    "check-attr",
+    "check-ignore",
+    "checkout",
+    "checkout-index",
+    "cherry",
+    "cherry-pick",
+    "clean",
+    "clone",
+    "commit",
+    "commit-tree",
+    "config",
+    "count-objects",
+    "credential",
     "describe",
+    "diagnose",
+    "diff",
+    "diff-files",
+    "diff-index",
+    "diff-tree",
+    "difftool",
+    "fast-export",
+    "fast-import",
+    "fetch",
+    "fmt-merge-msg",
+    "for-each-ref",
+    "format-patch",
+    "fsck",
+    "gc",
+    "grep",
+    "hash-object",
+    "help",
+    "init",
+    "interpret-trailers",
+    "log",
+    "ls-files",
+    "ls-remote",
+    "ls-tree",
+    "maintenance",
+    "merge",
+    "merge-base",
+    "merge-tree",
+    "mergetool",
+    "mv",
+    "name-rev",
+    "notes",
+    "pack-refs",
+    "prune",
+    "pull",
+    "push",
+    "range-diff",
+    "rebase",
+    "reflog",
+    "remote",
+    "repack",
+    "replace",
+    "request-pull",
+    "rerere",
+    "reset",
+    "restore",
+    "rev-list",
+    "rev-parse",
+    "revert",
+    "rm",
+    "scalar",
+    "send-email",
+    "shortlog",
+    "show",
+    "show-branch",
+    "show-ref",
+    "sparse-checkout",
+    "stage",
+    "stash",
+    "status",
+    "submodule",
+    "switch",
+    "symbolic-ref",
+    "tag",
+    "update-index",
+    "update-ref",
+    "verify-commit",
+    "verify-tag",
+    "version",
+    "whatchanged",
+    "worktree",
 ];
 macro_rules! pattern {
     ($name:ident, $re:literal) => {
         static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($re).unwrap());
     };
 }
-// Recognize only a single shell prompt before the command. PowerShell drive
-// paths and a separated user@host marker can contain whitespace after OCR.
+// Recognize only a single shell prompt before the command. PowerShell and CMD
+// drive paths and a separated user@host marker can contain whitespace after OCR.
 pattern!(
     PROMPT,
-    r#"^(?:[➜❯➤][ \t]+[A-Za-z0-9._~/+-]{1,100}(?:[ \t]+|$)|[A-Za-z0-9_.-]{1,40}@[A-Za-z0-9_.-]{1,40}:[A-Za-z0-9_./~+-]{1,100}[ \t]+[$%#]|(?i:PS)[ \t]+[A-Za-z]:\\[^[:cntrl:]"*/:<>?|\x60;&]{0,80}>|[A-Za-z0-9_.-]{1,40}@[A-Za-z0-9_.-]{1,40}[ \t]+[$%]|[^\s;&|<>]{0,80}[$%>#])[ \t]*"#
+    r#"^(?:[➜❯➤][ \t]+[A-Za-z0-9._~/+-]{1,100}(?:[ \t]+|$)|[A-Za-z0-9_.-]{1,40}@[A-Za-z0-9_.-]{1,40}:[A-Za-z0-9_./~+-]{1,100}[ \t]+[$%#]|(?:(?i:PS)[ \t]+)?[A-Za-z]:\\[^[:cntrl:]"*/:<>?|\x60;&]{0,80}>|[A-Za-z0-9_.-]{1,40}@[A-Za-z0-9_.-]{1,40}[ \t]+[$%]|[^\s;&|<>]{0,80}[$%>#])[ \t]*"#
 );
 // OCR often renders a Zsh arrow as ">" and its dirty-tree glyph as X.
 // Require a complete branch segment before interpreting these as a prompt.
@@ -23,7 +116,10 @@ pattern!(
     ZSH_BRANCH,
     r"^([➜❯➤>][ \t]+[A-Za-z0-9._~/+-]{1,100}[ \t]+git:\([A-Za-z0-9_./-]{1,80}\))(?:[ \t]+(?:[✗✘*×]|[xX]{1,2}))?(?:[ \t]+|$)"
 );
-pattern!(COMMAND, r"^git\s+([a-z]{2,16})$");
+pattern!(
+    COMMAND,
+    r"^git(?:\.exe)?\s+([a-z][a-z0-9-]{1,23})(?:\s+(.{1,120}))?$"
+);
 
 fn prompt_body(line: &str) -> Option<&str> {
     ZSH_BRANCH
@@ -32,10 +128,10 @@ fn prompt_body(line: &str) -> Option<&str> {
         .map(|prompt| &line[prompt.end()..])
 }
 // OCR can split the colon into a separate token. Keep the prefix anchored.
-pattern!(GIT_DIAG_PREFIX, r"^git[ \t]*:");
+pattern!(GIT_DIAG_PREFIX, r"^git(?:\.exe)?[ \t]*:");
 pattern!(
     DIAG,
-    r#"^git[ \t]*:\s*['‘’\x60"]{0,2}([a-z]{2,16})['‘’\x60"]{0,2}\s+is not a git command(?:[. ]|$)"#
+    r#"^git(?:\.exe)?[ \t]*:\s*['‘’\x60"]{0,2}([a-z][a-z0-9-]{1,23})['‘’\x60"]{0,2}\s+is not a git command(?:[. ]|$)"#
 );
 pattern!(
     ASK,
@@ -160,7 +256,91 @@ fn near(a: &[u8], b: &[u8]) -> bool {
     a[n + 1..] == b[n + 1..]
         || (n + 1 < a.len() && a[n] == b[n + 1] && a[n + 1] == b[n] && a[n + 2..] == b[n + 2..])
 }
-fn typo(rows: &[Row<'_>], lines: &[String]) -> Option<String> {
+fn safe_git_args(option: Option<&str>) -> bool {
+    let Some(raw) = option else {
+        return true;
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 120 {
+        return false;
+    }
+    if trimmed.chars().any(|c| {
+        c.is_control()
+            || matches!(
+                c,
+                ';' | '&' | '|' | '<' | '>' | '`' | '$' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+            )
+    }) {
+        return false;
+    }
+    trimmed.split_whitespace().all(|tok| {
+        if tok == "#" || tok.starts_with('#') {
+            return false;
+        }
+        let key = tok.split('=').next().unwrap_or(tok);
+        !key.eq_ignore_ascii_case("--token")
+            && !key.eq_ignore_ascii_case("--password")
+            && !key.eq_ignore_ascii_case("--secret")
+            && !key.eq_ignore_ascii_case("--credential")
+            && !key.eq_ignore_ascii_case("--api-key")
+    })
+}
+
+fn similar_command_hint(lines: &[String]) -> Option<&str> {
+    let mut non_empty = lines.iter().map(|l| l.trim()).filter(|l| !l.is_empty());
+    let heading = non_empty.next()?;
+    if !heading
+        .trim_end_matches(':')
+        .eq_ignore_ascii_case("the most similar command is")
+    {
+        return None;
+    }
+    let candidate = non_empty.next()?;
+    if candidate.split_whitespace().count() != 1 {
+        return None;
+    }
+    KNOWN_GIT.contains(&candidate).then_some(candidate)
+}
+
+fn format_git(name: &str, option: Option<&str>) -> String {
+    match option.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(suffix) => format!("git {name} {suffix}"),
+        None => format!("git {name}"),
+    }
+}
+
+fn resolve_git(bad: &str, option: Option<&str>, hint: Option<&str>) -> Option<String> {
+    if KNOWN_GIT.contains(&bad) || !safe_git_args(option) {
+        return None;
+    }
+    let mut candidates = KNOWN_GIT
+        .iter()
+        .copied()
+        .filter(|name| near(bad.as_bytes(), name.as_bytes()));
+    let name = match (candidates.next(), candidates.next()) {
+        (Some(name), None) => name,
+        _ => hint.filter(|&h| h != bad && KNOWN_GIT.contains(&h))?,
+    };
+    Some(format_git(name, option))
+}
+
+fn row_is_chrome(row: &Row<'_>) -> bool {
+    row.iter().all(|w| w.confidence < 0.55)
+}
+
+fn quality_counts<'a>(words: impl IntoIterator<Item = &'a Word>) -> (usize, usize) {
+    let mut good = 0;
+    let mut total = 0;
+    for w in words {
+        total += 1;
+        if w.confidence >= 0.65 {
+            good += 1;
+        }
+    }
+    (good, total)
+}
+
+fn typo(rows: &[Row<'_>], lines: &[String]) -> Option<(String, usize, usize)> {
     for i in (0..lines.len()).rev() {
         if !GIT_DIAG_PREFIX.is_match(&lines[i]) {
             continue;
@@ -175,14 +355,21 @@ fn typo(rows: &[Row<'_>], lines: &[String]) -> Option<String> {
                     .is_some_and(|tail| tail[1] == prefix[1] && tail[0].len() == line.len())
             })
         });
-        if lines[..i].iter().enumerate().any(|(index, l)| {
-            (HISTORY.is_match(l) && !(index == j && repeated_prompt))
-                || l.to_ascii_lowercase().starts_with("subject:")
-        }) || lines[i + 1..].iter().any(|l| {
-            l.starts_with("git ")
-                || (l.len() > 1 && l.starts_with(['$', '%', '#']))
-                || prompt_body(l).is_some_and(|body| !body.is_empty())
-        }) {
+        if rows[..i]
+            .iter()
+            .zip(&lines[..i])
+            .enumerate()
+            .any(|(index, (row, line))| {
+                !row_is_chrome(row)
+                    && ((HISTORY.is_match(line) && !(index == j && repeated_prompt))
+                        || line.to_ascii_lowercase().starts_with("subject:"))
+            })
+            || lines[i + 1..].iter().any(|l| {
+                l.starts_with("git ")
+                    || (l.len() > 1 && l.starts_with(['$', '%', '#']))
+                    || prompt_body(l).is_some_and(|body| !body.is_empty())
+            })
+        {
             return None;
         }
         let end = (i + 3).min(lines.len());
@@ -196,31 +383,33 @@ fn typo(rows: &[Row<'_>], lines: &[String]) -> Option<String> {
                 consumed > diagnostic.get(0).unwrap().end()
             })
             .unwrap_or(end - 1);
-        if GIT.contains(&bad) {
+        if KNOWN_GIT.contains(&bad) {
             return None;
         }
         let line = &lines[j];
-        if COMMAND
-            .captures(prompt_body(line).unwrap_or(line))?
-            .get(1)?
-            .as_str()
-            != bad
-        {
+        let command = COMMAND.captures(prompt_body(line).unwrap_or(line))?;
+        if command.get(1)?.as_str() != bad {
             return None;
         }
-        if rows[j].iter().rev().take(2).any(|w| w.confidence < 0.6)
+        let option = command.get(2).map(|m| m.as_str());
+        // Include the typo itself even when a trailing option is present.
+        let evidence_words = 2 + option.map_or(0, |s| s.split_whitespace().count());
+        if rows[j]
+            .iter()
+            .rev()
+            .take(evidence_words)
+            .any(|w| w.confidence < 0.6)
             || rows[i].iter().all(|w| w.confidence < 0.55)
         {
             return None;
         }
         // Assess the command and diagnostic, not unrelated window controls.
-        let evidence: Vec<_> = rows[j..=diagnostic_end].iter().flatten().collect();
-        if evidence.iter().filter(|w| w.confidence >= 0.65).count() * 3 < evidence.len() * 2 {
+        let (good, total) = quality_counts(rows[j..=diagnostic_end].iter().flatten().copied());
+        if good * 3 < total * 2 {
             return None;
         }
-        let mut matches = GIT.iter().filter(|s| near(bad.as_bytes(), s.as_bytes()));
-        let corrected = matches.next()?;
-        return matches.next().is_none().then(|| format!("git {corrected}"));
+        let hint = similar_command_hint(&lines[diagnostic_end + 1..]);
+        return resolve_git(bad, option, hint).map(|cmd| (cmd, good, total));
     }
     None
 }
@@ -229,16 +418,27 @@ struct Request {
     item: Option<String>,
     when: String,
 }
-fn request(lines: &[String]) -> Option<Request> {
+fn request(rows: &[Row<'_>], lines: &[String]) -> Option<(Request, usize, usize)> {
     let mut visible = Vec::new();
-    for line in lines {
+    let mut good = 0;
+    let mut total = 0;
+    for (row, line) in rows.iter().zip(lines) {
+        if row_is_chrome(row) {
+            continue;
+        }
         if HISTORY.is_match(line) {
             break;
         }
         if INSTRUCTION.is_match(line) || line.to_ascii_lowercase().starts_with("subject:") {
             continue;
         }
+        let (row_good, row_total) = quality_counts(row.iter().copied());
+        good += row_good;
+        total += row_total;
         visible.push(line.as_str())
+    }
+    if total == 0 || good * 4 < total * 3 {
+        return None;
     }
     let joined = visible.join(" ");
     let mut requests = Vec::new();
@@ -281,7 +481,7 @@ fn request(lines: &[String]) -> Option<Request> {
     if requests.len() != 1 {
         return None;
     }
-    requests.pop()
+    requests.pop().map(|req| (req, good, total))
 }
 fn compose(req: Request) -> String {
     match (req.meeting,req.item,req.when.as_str()){
@@ -369,7 +569,7 @@ fn trailing_amount_edge(rows: &[Vec<Cell>], header: &[Cell], tolerance: u32) -> 
     (count >= 2).then_some(edge).flatten()
 }
 
-fn grid(rows: &[Row<'_>], width: u32, height: u32) -> Option<Grid> {
+fn grid(rows: &[Row<'_>], width: u32, height: u32) -> Option<(Grid, usize, usize)> {
     let data: Vec<_> = rows.iter().map(clusters).collect();
     let mut best = None;
     let mut longest = 2;
@@ -446,23 +646,81 @@ fn grid(rows: &[Row<'_>], width: u32, height: u32) -> Option<Grid> {
             }
         }
         if cells.len() > longest && numeric >= 2 {
-            longest = cells.len();
-            best = Some(Grid {
-                cells,
-                warning: warn,
-            })
+            let (good, total) = quality_counts(rows[i..i + cells.len()].iter().flatten().copied());
+            if total > 0 && good * 3 >= total * 2 {
+                longest = cells.len();
+                best = Some((
+                    Grid {
+                        cells,
+                        warning: warn,
+                    },
+                    good,
+                    total,
+                ));
+            }
         }
     }
     best
 }
+// Route only an explicitly labeled, bounded contact block. Do not guess from
+// unrelated screen text or extract passwords, tokens, or arbitrary form fields.
+pattern!(CONTACT_NAME, r"^[\p{L}][\p{L}\p{M} .'-]{1,63}$");
+pattern!(
+    CONTACT_EMAIL,
+    r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$"
+);
+pattern!(CONTACT_TOPIC, r"^[\p{L}\p{N}][\p{L}\p{M}\p{N} .'-]{1,63}$");
+
+fn contact(rows: &[Row<'_>], lines: &[String]) -> Option<(Choice, usize, usize)> {
+    let mut headings = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| line.eq_ignore_ascii_case("contact form data"));
+    let (start, _) = headings.next()?;
+    if headings.next().is_some() {
+        return None;
+    }
+    let (mut name, mut email, mut topic) = (None, None, None);
+    for (i, line) in lines.iter().enumerate().skip(start + 1).take(4) {
+        let Some((label, value)) = line.split_once(':') else {
+            continue;
+        };
+        let (field, regex) = match label.trim().to_ascii_lowercase().as_str() {
+            "full name" => (&mut name, &*CONTACT_NAME),
+            "email" => (&mut email, &*CONTACT_EMAIL),
+            "topic" => (&mut topic, &*CONTACT_TOPIC),
+            _ => continue,
+        };
+        let value = value.trim();
+        if field.is_some()
+            || value.len() > 96
+            || !regex.is_match(value)
+            || rows[i].iter().any(|w| w.confidence < 0.75)
+        {
+            return None;
+        }
+        *field = Some(value.to_owned());
+    }
+    if rows[start].iter().any(|w| w.confidence < 0.75) {
+        return None;
+    }
+    Some((Choice::Contact(name?, email?, topic?), 1, 1))
+}
+
 pub struct Route {
     choice: Choice,
     score: u8,
+}
+impl Route {
+    pub fn is_unknown(&self) -> bool {
+        matches!(self.choice, Choice::Unknown(..))
+    }
 }
 enum Choice {
     Command(String),
     Grid(Grid),
     Request(Request),
+    Contact(String, String, String),
     Unknown(&'static str, &'static str),
 }
 /// Binary features: matched diagnostic and unique safe command, spatial grid,
@@ -495,31 +753,36 @@ pub fn classify(words: &[Word], width: u32, height: u32) -> Route {
     let rows = group(words);
     let lines: Vec<_> = rows.iter().map(text).collect();
     let mut candidates = vec![];
-    // The confidence floor is independent of the decision-tree leaf.
-    // Reject fragmented, mostly illegible screens rather than filling gaps.
-    let quality = words.iter().filter(|w| w.confidence >= 0.65).count();
-    let command = typo(&rows, &lines);
-    if quality * 3 < words.len() * 2 && command.is_none() {
-        return unknown(
-            "Text was difficult to read",
-            "Zoom in on the text and choose one window. For a PDF, try presentation mode.",
-        );
+    if let Some((command, good, total)) = typo(&rows, &lines) {
+        candidates.push((96, Choice::Command(command), good, total))
     }
-    if let Some(command) = command {
-        candidates.push((96, Choice::Command(command)))
+    if let Some((table, good, total)) = grid(&rows, width, height) {
+        candidates.push((
+            if table.warning { 79 } else { 92 },
+            Choice::Grid(table),
+            good,
+            total,
+        ))
     }
-    if let Some(table) = grid(&rows, width, height) {
-        candidates.push((if table.warning { 79 } else { 92 }, Choice::Grid(table)))
+    if let Some((message, good, total)) = request(&rows, &lines) {
+        candidates.push((
+            if message.when.is_empty() { 74 } else { 88 },
+            Choice::Request(message),
+            good,
+            total,
+        ))
     }
-    if let Some(message) = request(&lines) {
-        if quality * 4 >= words.len() * 3 {
-            candidates.push((
-                if message.when.is_empty() { 74 } else { 88 },
-                Choice::Request(message),
-            ))
-        }
+    if let Some((form, good, total)) = contact(&rows, &lines) {
+        candidates.push((91, form, good, total));
     }
     if candidates.is_empty() {
+        let quality = words.iter().filter(|w| w.confidence >= 0.65).count();
+        if quality * 3 < words.len() * 2 {
+            return unknown(
+                "Text was difficult to read",
+                "Zoom in on the text and choose one window. For a PDF, try presentation mode.",
+            );
+        }
         return unknown("Text detected, no supported task found", "Choose one window showing a mistyped Git command with its error, a table with headers and two numeric rows, or an email asking for a meeting or document. For PDFs, try presentation mode.");
     }
     if candidates.len() > 1 {
@@ -528,9 +791,9 @@ pub fn classify(words: &[Word], width: u32, height: u32) -> Route {
             "Show only one task in the selected window and try again.",
         );
     }
-    let (weight, choice) = candidates.pop().unwrap();
+    let (weight, choice, good, total) = candidates.pop().unwrap();
     // Heuristic match strength, not a probability of correctness.
-    let score = (weight * quality / words.len()) as u8;
+    let score = (weight * good / total.max(1)) as u8;
     Route { choice, score }
 }
 pub fn act(route: Route) -> Review {
@@ -538,9 +801,7 @@ pub fn act(route: Route) -> Review {
         Choice::Command(command) => (
             Task::Terminal {
                 command,
-                explanation:
-                    "The failed Git subcommand is one edit away from this read-only suggestion."
-                        .into(),
+                explanation: "The failed Git subcommand matches this suggested command.".into(),
             },
             "Command + matching Git diagnostic",
         ),
@@ -554,6 +815,14 @@ pub fn act(route: Route) -> Review {
         Choice::Request(r) => (
             Task::Reply { draft: compose(r) },
             "Visible request above quoted history",
+        ),
+        Choice::Contact(full_name, email, topic) => (
+            Task::ContactForm {
+                full_name,
+                email,
+                topic,
+            },
+            "Labeled contact data read on device",
         ),
         Choice::Unknown(evidence, reason) => (
             Task::Unknown {

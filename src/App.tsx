@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { ContactForm } from "./ContactForm";
 
 type Config = {
 	scope: string;
@@ -12,6 +13,7 @@ type Config = {
 	reader_problem?: string | null;
 };
 type Task =
+	| { kind: "contact_form"; full_name: string; email: string; topic: string }
 	| { kind: "terminal"; command: string; explanation: string }
 	| { kind: "reply"; draft: string }
 	| { kind: "table"; cells: string[][]; warning: boolean }
@@ -58,6 +60,7 @@ function readerProblem(code?: string | null) {
 		: problem.model;
 }
 const labels = {
+	contact_form: "Contact form review",
 	reply: "Reply draft",
 	terminal: "Git correction",
 	table: "Table review",
@@ -183,6 +186,8 @@ function Result({
 					)}
 				</>
 			);
+		case "contact_form":
+			return <ContactForm source={task} />;
 		case "reply":
 			return (
 				<>
@@ -382,7 +387,13 @@ export function App() {
 		}
 	}
 	function change(next: Task) {
-		if (!review || busy || next.kind === "terminal" || next.kind === "unknown")
+		if (
+			!review ||
+			busy ||
+			next.kind === "terminal" ||
+			next.kind === "unknown" ||
+			next.kind === "contact_form"
+		)
 			return;
 		setReview({ ...review, task: next });
 		setNotice("");
@@ -442,7 +453,7 @@ export function App() {
 		}
 	}
 	const waiting = phase === "waiting";
-	const canWrite = !!kind && kind !== "unknown";
+	const canWrite = !!kind && kind !== "unknown" && kind !== "contact_form";
 	return (
 		<main>
 			<header>
@@ -494,7 +505,12 @@ export function App() {
 							{review.evidence}
 							{review.score > 0 && ` · Match score ${review.score}/100`}
 						</div>
-						<Result task={review.task} change={change} disabled={busy} />
+						<Result
+							key={requestId}
+							task={review.task}
+							change={change}
+							disabled={busy}
+						/>
 						{kind === "unknown" && hasText && (
 							<button
 								type="button"

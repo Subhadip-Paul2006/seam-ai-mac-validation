@@ -138,3 +138,89 @@ fn heldout() {
         Task::Unknown { .. }
     ));
 }
+
+#[test]
+fn chrome_and_toolbar_icons_do_not_hide_legible_reply_or_table() {
+    let mut reply_words = vec![
+        Word {
+            text: ">".into(),
+            x: 10,
+            y: 10,
+            w: 10,
+            h: 14,
+            confidence: 0.25,
+        },
+        Word {
+            text: "|".into(),
+            x: 40,
+            y: 10,
+            w: 4,
+            h: 14,
+            confidence: 0.2,
+        },
+    ];
+    for i in 0..20 {
+        reply_words.push(Word {
+            text: "o".into(),
+            x: 70 + i * 20,
+            y: 10,
+            w: 10,
+            h: 14,
+            confidence: 0.3,
+        });
+    }
+    for (r, line) in [
+        "Hi Lee,",
+        "Could we meet on Tuesday at 3 PM?",
+        "Thanks,",
+        "Alex",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let mut x = 60;
+        for tok in line.split_whitespace() {
+            let w = tok.len() as u32 * 8;
+            reply_words.push(Word {
+                text: tok.into(),
+                x,
+                y: 80 + r as u32 * 30,
+                w,
+                h: 16,
+                confidence: 0.96,
+            });
+            x += w + 8;
+        }
+    }
+    assert!(matches!(
+        act(classify(&reply_words, 1200, 700)).task,
+        Task::Reply { draft } if draft.contains("Tuesday at 3 PM")
+    ));
+
+    let mut table_words = reply_words[..22].to_vec();
+    for (r, row) in [
+        ["Code", "Date", "Amount"],
+        ["0042", "2026-02-24", "19.50"],
+        ["0038", "", "-12.75"],
+    ]
+    .iter()
+    .enumerate()
+    {
+        for (c, cell) in row.iter().enumerate() {
+            if !cell.is_empty() {
+                table_words.push(Word {
+                    text: (*cell).into(),
+                    x: 40 + c as u32 * 200,
+                    y: 100 + r as u32 * 32,
+                    w: cell.len() as u32 * 8,
+                    h: 16,
+                    confidence: 0.96,
+                });
+            }
+        }
+    }
+    assert!(matches!(
+        act(classify(&table_words, 1200, 700)).task,
+        Task::Table { cells, .. } if cells.len() == 3
+    ));
+}
